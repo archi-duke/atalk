@@ -54,6 +54,10 @@ func runRemote(lc *client.Client, at args, out func(any, string)) {
 			runWebSSO(lc, at, out)
 			return
 		}
+		if len(at.pos) > 1 && at.pos[1] == "auth" {
+			runWebAuth(lc, at, out)
+			return
+		}
 		if len(at.pos) > 1 && (at.pos[1] == "users" || at.pos[1] == "admin") {
 			runWebUsers(lc, at, out)
 			return

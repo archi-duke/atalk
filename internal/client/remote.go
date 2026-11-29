@@ -337,6 +337,25 @@ func (c *Client) SetWebUser(email string, on bool) ([]string, error) {
 	return out.Users, err
 }
 
+// Broker 는 믿는 인증 서버 설정.
+type Broker struct {
+	Configured bool     `json:"configured"`
+	URL        string   `json:"url"`
+	Key        string   `json:"key"`
+	Addrs      []string `json:"addrs"`
+}
+
+func (c *Client) Broker() (b Broker, err error) {
+	err = c.call("GET", "/admin/remote/broker", nil, &b, 0)
+	return
+}
+
+// SetBroker 는 인증 서버를 정한다 (url 이 "" 이면 끔).
+func (c *Client) SetBroker(url, key string, addrs []string) (b Broker, err error) {
+	err = c.call("PUT", "/admin/remote/broker", map[string]any{"url": url, "key": key, "addrs": addrs}, &b, 0)
+	return
+}
+
 // WebUserList 는 웹 사용자 명단 (어드민 하나 + 보기 전용 사용자).
 type WebUserList struct {
 	Admin string `json:"admin"`

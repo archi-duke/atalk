@@ -520,6 +520,26 @@ atalk remote web users approve kim@gmail.com --rooms 방1,방2   # 승인 (deny,
 atalk remote web users add kim@gmail.com --rooms 방1           # 신청 없이 미리 등록
 ```
 
+#### 인증 서버로 로그인 (PC 마다 도메인 없이)
+
+도메인과 구글 설정은 **인증 서버 한 곳**에만 두고, 각 PC 는 자기 주소로 들어온 사람을 인증 서버로 보냅니다. 인증 서버는 구글로 누구인지만 확인해 서명한 확인서(60초, 한 번만)를 들려 돌려보내고, 들어와도 되는지는 그 PC 의 명단으로 정합니다.
+
+```bash
+# 인증 서버 PC (도메인과 443 이 있는 곳)
+atalk auth-server set 구글_클라이언트_ID --base https://archi-duke.ddns.net   # 보안 비밀은 이어서 입력
+atalk auth-server                                                             # 127.0.0.1:7430 (Caddy 뒤)
+# ATalk PC
+atalk remote web auth https://archi-duke.ddns.net --addr https://공인IP:44310  # 공개키를 받아 고정
+atalk remote web admin 내계정@gmail.com
+```
+
+- 구글 콘솔의 승인된 리디렉션 URI 에 `https://archi-duke.ddns.net/auth/callback` 을 추가합니다.
+- Caddyfile: `handle /auth { reverse_proxy 127.0.0.1:7430 }` 와 `handle /auth/* { reverse_proxy 127.0.0.1:7430 }`
+- `--addr` 은 LAN 주소 말고 이 PC 로 들어오는 주소입니다. 등록하지 않은 주소로 들어오면 로그인을 시작하지 않습니다.
+- 인증 서버는 중계하지 않습니다. 밖에서 쓰려면 공유기에서 그 PC 로 포트 포워딩이 필요합니다.
+- 인증 서버가 꺼졌을 때는 `/login` 에서 1회용 코드로 들어갑니다. 끄기: `atalk remote web auth off`
+- 인증 서버의 서명 키(`auth-server/signing-key.pem`)가 새면 믿는 모든 PC 가 위험합니다. 지우고 다시 켜면 새 키가 만들어지고, 각 PC 에서 `atalk remote web auth` 를 다시 실행해야 합니다.
+
 #### 사내 SSO 로 로그인 (ADFS/MobilAve 계약)
 
 사내망에서는 구글 대신 **사내 SSO**(ADFS/MobilAve 계약 2.0.0 — GoJIRA 와 같은 방식)로 로그인할 수 있습니다. 클라이언트 등록이나 보안 비밀 없이 SSO 주소만 있으면 됩니다.

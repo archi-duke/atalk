@@ -71,6 +71,7 @@ type webTicket struct {
 
 type webUserState struct {
 	mu      sync.Mutex
+	nonces  map[string]brokerNonce // 인증 서버 로그인의 1회용 값 (webbroker.go)
 	tickets map[string]webTicket // 본인 확인은 됐지만 등록되지 않은 사람의 신청권 (쿠키의 sha256 → 누구)
 }
 

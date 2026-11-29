@@ -746,6 +746,7 @@ func (s *Server) remoteAdminRoutes(h func(string, handler)) {
 		return map[string]any{"users": u}, err
 	})
 	s.webUserRoutes(h)
+	s.brokerRoutes(h)
 	h("DELETE /admin/remote/web", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		return map[string]any{"logged_out": s.ClearWebSessions()}, nil
 	})

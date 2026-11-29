@@ -233,6 +233,12 @@ func (s *Server) webOrAgent(api http.Handler) http.Handler {
 		case "/auth/google":
 			s.googleStart(w, r)
 			return
+		case "/auth/start":
+			s.brokerStart(w, r)
+			return
+		case "/auth/return":
+			s.brokerReturn(w, r)
+			return
 		case "/auth/request":
 			s.webRequest(w, r)
 			return
@@ -270,6 +276,10 @@ func (s *Server) webOrAgent(api http.Handler) http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			if c, ok := s.brokerConfig(); ok && s.ownOrigin(r, c) != "" {
+				http.Redirect(w, r, "/auth/start", http.StatusSeeOther)
+				return
+			}
 			http.Redirect(w, r, webPrefix(r)+"/login", http.StatusSeeOther)
 			return
 		}
@@ -306,10 +316,13 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, msg string) {
 		code = r.URL.Query().Get("code")
 	}
 	googleBtn, codeOpen := "", " open"
+	if c, ok := s.brokerConfig(); ok && s.ownOrigin(r, c) != "" {
+		googleBtn += `<a class="gbtn" href="/auth/start">Google 계정으로 로그인</a>`
+	}
 	if c, ok := s.ssoFor(r); ok {
 		googleBtn += `<a class="gbtn" href="` + webPrefix(r) + `/auth/sso">` + html.EscapeString(c.Label()) + `로 로그인</a>`
 	}
-	if _, ok := s.googleConfig(); ok {
+	if _, ok := s.googleConfig(); ok && !strings.Contains(googleBtn, "/auth/start") {
 		googleBtn += `<a class="gbtn" href="` + webPrefix(r) + `/auth/google">Google 계정으로 로그인</a>`
 	}
 	if googleBtn != "" {
