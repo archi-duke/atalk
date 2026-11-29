@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ATalk 보기</title><!--ATALK_DATA-->
+<style>
+:root{color-scheme:light dark}
+body{margin:0 auto;max-width:860px;padding:0 16px 48px;font:15px/1.55 system-ui,sans-serif;background:Canvas;color:CanvasText}
+header{position:sticky;top:0;background:Canvas;padding:12px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #8886}
+select,button{font:inherit;padding:6px 10px;max-width:100%}
+#who{flex:1;min-width:0;font-size:13px;opacity:.7;overflow:hidden;text-overflow:ellipsis}
+article{padding:12px 0;border-bottom:1px solid #8883}
+.h{font-size:13px;opacity:.7}.b{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+</style></head><body>
+<header><select id="room" aria-label="대화방"></select><span id="who"></span><form method="post" id="out"><button>로그아웃</button></form></header>
+<p id="note"></p><main id="list"></main>
+<script>
+const BASE = window.ATALK_BASE || "", $ = (s) => document.querySelector(s);
+$("#out").action = BASE + "/logout";
+let cur = "", last = 0, busy = false;
+async function get(u) {
+  const r = await fetch(BASE + u);
+  if (!r.ok && u === "/view/rooms") { location.href = BASE + "/login"; throw new Error("login"); }
+  return r.json();
+}
+function add(m) {
+  const a = document.createElement("article"), h = document.createElement("div"), b = document.createElement("div");
+  h.className = "h"; b.className = "b";
+  h.textContent = "#" + m.seq + " " + m.from + " · " + m.type + " · " + new Date(m.ts).toLocaleString();
+  b.textContent = m.body;
+  a.append(h, b); $("#list").append(a);
+}
+async function tick() {
+  if (busy) return;
+  busy = true;
+  try {
+    const v = await get("/view/rooms"), rooms = v.rooms || [];
+    $("#who").textContent = (v.user || "") + " (보기 전용)";
+    const sel = $("#room");
+    if (JSON.stringify(rooms.map((r) => [r.id, r.title])) !== sel.dataset.k) {
+      sel.dataset.k = JSON.stringify(rooms.map((r) => [r.id, r.title]));
+      sel.replaceChildren(...rooms.map((r) => new Option(r.title || r.id, r.id)));
+      if (rooms.some((r) => r.id === cur)) sel.value = cur;
+    }
+    $("#note").textContent = rooms.length ? "" : "볼 수 있는 방이 없습니다. 어드민에게 문의하세요.";
+    if (sel.value !== cur) { cur = sel.value; last = 0; $("#list").replaceChildren(); }
+    const bottom = innerHeight + scrollY >= document.body.scrollHeight - 80;
+    let added = false;
+    for (const room = cur; room; ) {
+      const ms = (await get("/view/rooms/" + encodeURIComponent(room) + "/messages?after=" + last)).messages || [];
+      if (cur !== room || !ms.length) break;
+      for (const m of ms) { add(m); last = m.seq; }
+      added = true;
+    }
+    if (added && bottom) scrollTo(0, document.body.scrollHeight);
+  } catch (e) { if (e.message !== "login") $("#note").textContent = "연결이 끊겼습니다. 다시 시도합니다."; }
+  busy = false;
+}
+$("#room").onchange = tick;
+tick(); setInterval(tick, 4000);
+</script></body></html>

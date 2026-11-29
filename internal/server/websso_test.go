@@ -120,8 +120,8 @@ func TestSSOLogin(t *testing.T) {
 	if body := login(hc, "duke.kimm", "", ""); !strings.Contains(body, "location.replace") {
 		t.Fatalf("SSO 로그인 성공 화면: %.300s", body)
 	}
-	if resp, _ := do(hc, base+"/agents", ""); resp.StatusCode != 200 {
-		t.Fatalf("SSO 로그인 뒤 /agents: %d", resp.StatusCode)
+	if resp, _ := do(hc, base+"/view/rooms", ""); resp.StatusCode != 200 {
+		t.Fatalf("SSO 로그인 뒤 보기 화면: %d", resp.StatusCode)
 	}
 	if body := login(newClient(), "duke.kimm", "", "WRONG"); !strings.Contains(body, "맞지 않습니다") {
 		t.Fatalf("state 불일치: %.300s", body)

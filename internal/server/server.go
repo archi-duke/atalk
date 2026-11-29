@@ -61,6 +61,7 @@ type Server struct {
 	revive       claudeReviver               // 대기가 끊긴 Claude 되살리기 (claude_revive.go)
 	prompts      promptWatch                 // 이 PC 화면의 방화벽·관리자 권한 확인 창 알림 (os_prompts.go)
 	gcfg         atomic.Pointer[googleCache] // 구글 로그인 설정 (webgoogle.go, 파일에서 한 번 읽어 둠)
+	webUsers     webUserState                // 웹 사용자 명단 (webusers.go)
 	headless     headlessRunner              // 창 없이 도는 에이전트 (headless.go)
 	approvals    approvals                   // 헤드리스 허가 요청 (approval.go)
 }

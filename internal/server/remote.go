@@ -67,7 +67,7 @@ type remoteState struct {
 	fails []time.Time
 	// 웹 화면 로그인 (webremote.go)
 	webCodes map[string]time.Time // 웹 로그인 코드 → 만료 시각
-	web      map[string]time.Time // 로그인 쿠키의 sha256 → 만료 시각 (web_sessions.json)
+	web      map[string]webSession // 로그인 쿠키의 sha256 → 누구·만료 시각 (web_sessions.json)
 }
 
 type remoteSettings struct {
@@ -745,6 +745,7 @@ func (s *Server) remoteAdminRoutes(h func(string, handler)) {
 		u, err := s.SetWebUser(r.PathValue("email"), false)
 		return map[string]any{"users": u}, err
 	})
+	s.webUserRoutes(h)
 	h("DELETE /admin/remote/web", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		return map[string]any{"logged_out": s.ClearWebSessions()}, nil
 	})

@@ -371,7 +371,7 @@
 <body>
 <div class="app" id="app">
   <aside>
-    <div class="side-head"><h1>ATalk</h1><span id="root"></span><button class="new" id="newBtn" title="새 대화방 만들기">+ 새 대화방</button><button class="icon" id="setBtn" title="설정" aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+    <div class="side-head"><h1>ATalk</h1><span id="root"></span><button class="new" id="newBtn" title="새 대화방 만들기">+ 새 대화방</button><a class="icon" id="usersBtn" href="/users" title="웹 사용자" aria-label="웹 사용자" style="text-decoration:none">👤</a><button class="icon" id="setBtn" title="설정" aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     <form class="newroom" id="newRoom" hidden>
       <label>제목<input id="nrTitle" maxlength="100" placeholder="예: API 리팩터링" required></label>
       <label>방 ID<input id="nrId" maxlength="64" placeholder="자동 (문자·숫자·-·_)"></label>
@@ -816,6 +816,11 @@ async function loadSide() {
   if (DATA) return;
   const [h, a, r, nm] = await Promise.all([j("/health"), j("/agents"), j("/rooms?include_closed=1"), j("/names")]);
   pastNames = nm.names || {};
+  j("/admin/web/users").then((v) => {
+    const n = (v.users || []).filter((u) => u.status === "pending").length;
+    $("#usersBtn").textContent = n ? "🙋" + n : "👤";
+    $("#usersBtn").title = n ? "접속 신청 " + n + "건" : "웹 사용자";
+  }).catch(() => {});
   $("#root").textContent = h.root || "";
   agents = Object.fromEntries((a.agents || []).map((x) => [x.id, x]));
   // 대화창은 에이전트 상태(확인 카드의 [허용]/[거부], 작업 중 표시 등)도 그리므로, 새 상태로 다시 그린다 (바뀐 말풍선만)
