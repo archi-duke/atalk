@@ -91,6 +91,8 @@ const help = `atalk — 에이전트 대화방
   atalk remote web [logout]                           (호스트 PC) 브라우저로 원격 포트에서 이 PC 화면 쓰기: 1회용 로그인 코드 / 로그인 모두 끊기
   atalk remote web google [CLIENT_ID --base URL | off]  (호스트 PC) 웹 화면 구글 로그인 설정 (보안 비밀은 이어서 입력)
   atalk remote web sso [SSO_URL --base URL [--name 이름] [--gateway] | off]  (호스트 PC) 웹 화면 사내 SSO 로그인 설정 (허용: users add sso:아이디)
+  atalk remote web auth [URL [--key 공개키] [--addr https://공인IP:포트,…] | off]  (호스트 PC) 인증 서버로 로그인
+  atalk auth-server [--addr 127.0.0.1:7430] | set CLIENT_ID --base URL   (인증 서버 PC) 구글 확인 뒤 서명한 확인서 발급
   atalk remote web admin [이메일|off]                 (호스트 PC) 웹 화면 어드민의 구글 이메일 (하나)
   atalk remote web users [add|remove|approve|deny|block|rooms 이메일|sso:아이디 [--rooms 방,방]]  (호스트 PC) 보기 전용 사용자와 접속 신청
   atalk remote lobby on|off | lobby kick AGENT        (호스트 PC) 대기실 받기 켜기/끄기, 대기실 카드 내보내기
@@ -255,13 +257,16 @@ func main() {
 	cmd, rest := a.pos[0], a.pos[1:]
 	at := args{pos: rest, flags: a.flags}
 	switch cmd {
-	case "server", "mcp", "hook", "daemon", "autostart", "install", "uninstall":
+	case "server", "auth-server", "mcp", "hook", "daemon", "autostart", "install", "uninstall":
 	case "remote", "connect":
 		check(daemon.Ensure(lc))
 	default:
 		check(daemon.Ensure(c)) // 데몬이 없으면 백그라운드로 띄운다 (원격이면 연결만 확인)
 	}
 	switch cmd {
+	case "auth-server":
+		runAuthServer(at)
+
 	case "server":
 		root := a.str("root")
 		if root == "" {
