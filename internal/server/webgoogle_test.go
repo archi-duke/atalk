@@ -45,7 +45,7 @@ func TestGoogleLogin(t *testing.T) {
 			return
 		}
 		claims, _ := json.Marshal(map[string]any{"iss": "https://accounts.google.com", "aud": "cid", "exp": time.Now().Add(time.Hour).Unix(),
-			"email": email, "email_verified": true, "nonce": nonce})
+			"sub": "s-" + email, "email": email, "email_verified": true, "nonce": nonce})
 		tok := "x." + base64.RawURLEncoding.EncodeToString(claims) + ".y"
 		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": tok})
 	}))
@@ -57,7 +57,7 @@ func TestGoogleLogin(t *testing.T) {
 	if err := srv.SetGoogle(GoogleConfig{ClientID: "cid", ClientSecret: "sec", Base: base}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.SetWebUser("me@example.com", true); err != nil {
+	if err := srv.SetWebAdmin("me@example.com"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -130,7 +130,7 @@ func TestGoogleLogin(t *testing.T) {
 	// 허용 목록에 없는 계정은 거절
 	email = "other@example.com"
 	hc2 := newClient()
-	if body := login(hc2, ""); !strings.Contains(body, "등록되지 않은 계정") {
+	if body := login(hc2, ""); !strings.Contains(body, "등록되지 않은 사용자") {
 		t.Fatalf("등록 안 된 계정: %.300s", body)
 	}
 	if resp, _ := do(hc2, base+"/agents"); resp.StatusCode == 200 {
@@ -145,7 +145,7 @@ func TestGoogleLogin(t *testing.T) {
 	} else if resp.Body.Close(); resp.StatusCode != 403 {
 		t.Fatalf("바깥에서 허용 목록 추가: %d", resp.StatusCode)
 	}
-	if u := srv.WebUsers(); len(u) != 1 || u[0] != "me@example.com" {
+	if u := srv.WebUsers(); len(u) != 0 {
 		t.Fatalf("허용 목록: %v", u)
 	}
 

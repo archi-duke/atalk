@@ -498,13 +498,27 @@ atalk remote web logout     # (호스트) 웹 로그인 모두 끊기
 2. **이 PC 에 설정** (보안 비밀은 명령줄에 남지 않게 이어서 붙여 넣음):
    ```bash
    atalk remote web google <클라이언트 ID> --base https://도메인:원격포트 [--callback /api/auth/callback/google]
-   atalk remote web users add 내계정@gmail.com     # 들어올 수 있는 계정 (remove 로 빼기, 인자 없이 목록)
+   atalk remote web admin 내계정@gmail.com         # 어드민 (하나, 이 PC 에서만 정함). 다른 사람은 아래 '웹 사용자'
    ```
 3. 브라우저에서 `https://도메인:원격포트/` → **Google 계정으로 로그인**. 등록된 계정이면 바로 들어가고 30일 유지됩니다.
 
 - 설정과 허용 목록은 **이 PC 에서만** 바꿀 수 있습니다 (바깥 브라우저에서는 못 바꿈). 끄기: `atalk remote web google off`.
 - IP 주소로 들어와 구글 로그인을 누르면 설정한 도메인으로 옮겨 갑니다 (로그인은 주소마다 따로 기억되므로 도메인 하나로 쓰세요).
 - 1회용 코드 로그인은 접어 둔 채로 그대로 쓸 수 있습니다.
+
+#### 웹 사용자 (어드민과 보기 전용)
+
+- **어드민**은 한 명입니다. `atalk remote web admin 이메일` 또는 이 PC 화면의 👤 에서 정하며, 바깥 브라우저에서는 바꿀 수 없습니다. 이 PC(127.0.0.1)와 1회용 코드로 들어온 사람도 어드민입니다.
+- **나머지는 보기 전용**이고 어드민이 고른 방만 봅니다. 쓰기·에이전트 목록·설정은 쓸 수 없습니다. 대화에는 파일 경로와 코드가 그대로 보이니 믿는 사람만 승인하세요.
+- 등록되지 않은 사람은 로그인한 뒤 **접속 신청**을 할 수 있습니다 (한 사람에 하나, 전체 20건, 7일). 화면 위의 👤 가 🙋 로 바뀌면 눌러서 방을 고르고 승인합니다. 바깥에서 로그인한 어드민도 승인할 수 있습니다.
+- 차단·삭제하면 그 사람의 로그인이 바로 끊기고, 방을 바꾸면 바로 적용됩니다. 거절하면 24시간 뒤 다시 신청할 수 있습니다.
+- 예전 허용 목록의 사람은 **볼 방이 없는 보기 전용 사용자**로 옮겨지고, 예전 웹 로그인은 모두 끊깁니다. 업데이트한 뒤 어드민을 먼저 정하세요.
+
+```bash
+atalk remote web users                                        # 명단과 신청
+atalk remote web users approve kim@gmail.com --rooms 방1,방2   # 승인 (deny, block, remove, rooms 도)
+atalk remote web users add kim@gmail.com --rooms 방1           # 신청 없이 미리 등록
+```
 
 #### 사내 SSO 로 로그인 (ADFS/MobilAve 계약)
 
@@ -664,7 +678,8 @@ atalk remote on | off | status                  # (호스트) 원격 포트 열�
 atalk remote code                               # (호스트) 참여 코드 발급 (한 번만, 10분)
 atalk remote web [logout]                       # (호스트) 바깥 브라우저용 웹 로그인 코드 / 로그인 모두 끊기
 atalk remote web google ID --base URL           # (호스트) 웹 화면 구글 로그인 켜기 (off 로 끄기)
-atalk remote web users add 이메일               # (호스트) 구글 로그인 허용 계정
+atalk remote web admin 이메일                   # (호스트) 웹 화면 어드민
+atalk remote web users                         # (호스트) 보기 전용 사용자와 접속 신청
 atalk remote lobby on | off                     # (호스트) 대기실 받기 켜기/끄기
 atalk remote lobby kick AGENT                   # (호스트) 대기실 카드 내보내기
 atalk remote revoke AGENT                       # (호스트) 원격 에이전트 연결 끊기

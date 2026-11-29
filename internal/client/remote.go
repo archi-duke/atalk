@@ -337,6 +337,37 @@ func (c *Client) SetWebUser(email string, on bool) ([]string, error) {
 	return out.Users, err
 }
 
+// WebUserList 는 웹 사용자 명단 (어드민 하나 + 보기 전용 사용자).
+type WebUserList struct {
+	Admin string `json:"admin"`
+	Users []struct {
+		ID     string   `json:"id"`
+		Status string   `json:"status"`
+		Rooms  []string `json:"rooms"`
+	} `json:"users"`
+}
+
+func (c *Client) WebUserList() (l WebUserList, err error) {
+	err = c.call("GET", "/admin/web/users", nil, &l, 0)
+	return
+}
+
+// SetWebAdmin 은 어드민 이메일을 정한다 ("" 이면 없앰).
+func (c *Client) SetWebAdmin(email string) (l WebUserList, err error) {
+	err = c.call("PUT", "/admin/web/admin", map[string]any{"email": email}, &l, 0)
+	return
+}
+
+// DecideWebUser 는 신청을 승인·거절·차단하거나 (status) 볼 방을 바꾼다 (rooms 가 nil 이면 그대로).
+func (c *Client) DecideWebUser(id, status string, rooms *[]string) (l WebUserList, err error) {
+	b := map[string]any{"status": status}
+	if rooms != nil {
+		b["rooms"] = *rooms
+	}
+	err = c.call("PUT", "/admin/web/users/"+esc(id), b, &l, 0)
+	return
+}
+
 // SSOLogin 은 사내 SSO 로그인 설정 (비밀 값은 없음).
 type SSOLogin struct {
 	Configured bool     `json:"configured"`

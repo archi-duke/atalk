@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ATalk 사용자</title><!--ATALK_DATA-->
+<style>
+:root{color-scheme:light dark}
+body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.55 system-ui,sans-serif;background:Canvas;color:CanvasText}
+h1{font-size:20px}input[type=email],button{font:inherit;padding:6px 10px}
+article{border:1px solid #8886;border-radius:8px;padding:12px;margin:12px 0}
+.id{font-weight:600;overflow-wrap:anywhere}.meta{font-size:13px;opacity:.7}
+.rooms{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0}.act{display:flex;flex-wrap:wrap;gap:8px}
+#msg{min-height:1.5em}
+</style></head><body>
+<a id="back">← 대화방</a><h1>웹 사용자</h1>
+<p>어드민: <b id="admin"></b></p>
+<form id="af" hidden><input type="email" id="ae" placeholder="구글 이메일" aria-label="어드민 구글 이메일"> <button>어드민 이메일 저장</button></form>
+<p class="meta">일반 사용자는 보기 전용이고, 고른 방만 봅니다. 대화에는 파일 경로와 코드가 그대로 보입니다.</p>
+<p id="msg" role="status"></p><main id="list"></main>
+<script>
+const BASE = window.ATALK_BASE || "", $ = (s) => document.querySelector(s);
+$("#back").href = BASE + "/";
+const LABEL = { pending: "🙋 승인 대기", approved: "승인됨", denied: "거절됨", blocked: "차단됨" };
+let rooms = [];
+async function call(method, u, body) {
+  const r = await fetch(BASE + u, { method, headers: body ? { "content-type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error?.message || r.status);
+  return j;
+}
+const el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s) e.textContent = s; return e; };
+async function run(text, fn) {
+  try { draw(await fn()); $("#msg").textContent = text; } catch (e) { $("#msg").textContent = "실패: " + e.message; }
+}
+function draw(v) {
+  $("#admin").textContent = v.admin || "(없음 — 이 PC 에서만 정할 수 있음)";
+  $("#af").hidden = !v.local;
+  const order = { pending: 0, approved: 1, blocked: 2, denied: 3 };
+  $("#list").replaceChildren(...v.users.sort((a, b) => order[a.status] - order[b.status]).map((u) => {
+    const url = "/admin/web/users/" + encodeURIComponent(u.id), card = el("article"), act = el("div", "act"), box = el("div", "rooms");
+    const times = [u.requested_at && "신청 " + new Date(u.requested_at).toLocaleString(), u.last_login && "마지막 로그인 " + new Date(u.last_login).toLocaleString()].filter(Boolean).join(" · ");
+    card.append(el("div", "id", u.id), el("div", "meta", LABEL[u.status] + (times ? " · " + times : "")));
+    for (const r of rooms) {
+      const l = el("label"), c = el("input"); c.type = "checkbox"; c.value = r.room_id; c.checked = u.rooms.includes(r.room_id);
+      l.append(c, " " + (r.title || r.room_id)); box.append(l);
+    }
+    const picked = () => [...box.querySelectorAll("input:checked")].map((c) => c.value);
+    const btn = (t, f) => { const b = el("button", "", t); b.type = "button"; b.onclick = f; act.append(b); };
+    btn(u.status === "approved" ? "방 저장" : "고른 방으로 승인", () => run("저장했습니다: " + u.id, () => call("PUT", url, { status: "approved", rooms: picked() })));
+    if (u.status === "pending") btn("거절", () => run("거절했습니다: " + u.id, () => call("PUT", url, { status: "denied" })));
+    if (u.status !== "blocked") btn("차단", () => run("차단했습니다: " + u.id, () => call("PUT", url, { status: "blocked" })));
+    btn("삭제", () => confirm(u.id + " 을 삭제할까요?") && run("삭제했습니다: " + u.id, () => call("DELETE", url)));
+    card.append(box, act);
+    return card;
+  }));
+  if (!v.users.length) $("#list").append(el("p", "meta", "사용자와 신청이 없습니다."));
+}
+$("#af").onsubmit = (e) => { e.preventDefault(); if (!$("#ae").value) return; run("어드민 이메일을 저장했습니다.", () => call("PUT", "/admin/web/admin", { email: $("#ae").value })); };
+(async () => {
+  try { rooms = (await call("GET", "/rooms")).rooms || []; draw(await call("GET", "/admin/web/users")); }
+  catch (e) { $("#msg").textContent = "불러오지 못함: " + e.message; }
+})();
+</script></body></html>

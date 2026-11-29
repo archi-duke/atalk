@@ -54,20 +54,8 @@ func runRemote(lc *client.Client, at args, out func(any, string)) {
 			runWebSSO(lc, at, out)
 			return
 		}
-		if len(at.pos) > 1 && at.pos[1] == "users" {
-			if len(at.pos) > 3 && (at.pos[2] == "add" || at.pos[2] == "remove") {
-				_, err := lc.SetWebUser(at.pos[3], at.pos[2] == "add")
-				check(err)
-			} else if len(at.pos) > 2 {
-				fail("bad_arg", "atalk remote web users [add|remove 이메일]")
-			}
-			g, err := lc.GoogleLogin()
-			check(err)
-			text := "웹 로그인 허용 사용자: (없음)  — 구글 이메일 또는 sso:<SSO 아이디>"
-			if len(g.Users) > 0 {
-				text = "웹 로그인 허용 사용자 (구글 이메일 / sso:SSO 아이디):\n  " + strings.Join(g.Users, "\n  ")
-			}
-			out(g.Users, text)
+		if len(at.pos) > 1 && (at.pos[1] == "users" || at.pos[1] == "admin") {
+			runWebUsers(lc, at, out)
 			return
 		}
 		pc, err := lc.NewWebCode()
@@ -284,4 +272,66 @@ func runWebSSO(lc *client.Client, at args, out func(any, string)) {
 	s, err := lc.SetSSOLogin(at.pos[2], base, at.str("name"), at.has("gateway"))
 	check(err)
 	show(s)
+}
+
+// runWebUsers: atalk remote web admin [이메일|off], users [add|remove|approve|deny|block|rooms 사용자 [--rooms a,b]]
+func runWebUsers(lc *client.Client, at args, out func(any, string)) {
+	const usage = "atalk remote web users [add|remove|approve|deny|block|rooms 사용자 [--rooms 방,방]]"
+	if at.pos[1] == "admin" {
+		if len(at.pos) > 2 {
+			email := at.pos[2]
+			if email == "off" {
+				email = ""
+			}
+			_, err := lc.SetWebAdmin(email)
+			check(err)
+		}
+	} else if len(at.pos) > 2 {
+		if len(at.pos) < 4 {
+			fail("bad_arg", usage)
+		}
+		id, rooms := at.pos[3], at.list("rooms")
+		var err error
+		switch at.pos[2] {
+		case "add":
+			if _, err = lc.SetWebUser(id, true); err == nil && rooms != nil {
+				_, err = lc.DecideWebUser(id, "", rooms)
+			}
+		case "remove":
+			_, err = lc.SetWebUser(id, false)
+		case "approve":
+			_, err = lc.DecideWebUser(id, "approved", rooms)
+		case "deny":
+			_, err = lc.DecideWebUser(id, "denied", nil)
+		case "block":
+			_, err = lc.DecideWebUser(id, "blocked", nil)
+		case "rooms":
+			if rooms == nil {
+				fail("bad_arg", usage)
+			}
+			_, err = lc.DecideWebUser(id, "", rooms)
+		default:
+			fail("bad_arg", usage)
+		}
+		check(err)
+	}
+	l, err := lc.WebUserList()
+	check(err)
+	admin := l.Admin
+	if admin == "" {
+		admin = "(없음)  정하기: atalk remote web admin 구글이메일"
+	}
+	lines := []string{"어드민: " + admin, "보기 전용 사용자:"}
+	label := map[string]string{"pending": "🙋 승인 대기", "approved": "승인됨", "denied": "거절됨", "blocked": "차단됨"}
+	for _, u := range l.Users {
+		rooms := "(볼 방 없음)"
+		if len(u.Rooms) > 0 {
+			rooms = strings.Join(u.Rooms, ", ")
+		}
+		lines = append(lines, "  "+u.ID+"  "+label[u.Status]+"  "+rooms)
+	}
+	if len(l.Users) == 0 {
+		lines = append(lines, "  (없음)")
+	}
+	out(l, strings.Join(lines, "\n"))
 }

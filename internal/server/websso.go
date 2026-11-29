@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -149,11 +148,7 @@ func (s *Server) ssoCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
-	if !slices.Contains(s.WebUsers(), ssoPrefix+id) {
-		fail(id + " 은 등록되지 않은 사용자입니다. 이 PC 에서 atalk remote web users add " + ssoPrefix + id + " 로 등록하세요.")
-		return
-	}
-	s.webLoggedIn(w, r, id)
+	s.webVerified(w, r, ssoPrefix+id, "")
 }
 
 // ssoExchange 는 code → sessionToken → loginid (소문자). 이 PC 데몬이 SSO 서버에 직접 묻는다.
@@ -205,11 +200,11 @@ func ssoGet(u string, v any) error {
 
 // webLoggedIn 은 확인된 사용자에게 로그인 쿠키를 주고 대화방 화면으로 보낸다 (구글·SSO 공통).
 // 다른 사이트(구글·SSO)에서 넘어온 이동이라 바로 "/" 로 넘기면 SameSite=Strict 쿠키가 실리지 않는다 → 이 페이지에서 다시 이동.
-func (s *Server) webLoggedIn(w http.ResponseWriter, r *http.Request, who string) {
+func (s *Server) webLoggedIn(w http.ResponseWriter, r *http.Request, who, sub string) {
 	tok := randToken(32)
 	s.remote.mu.Lock()
 	s.loadWebSessions()
-	s.remote.web[hashToken(tok)] = time.Now().Add(webSessionTTL)
+	s.remote.web[hashToken(tok)] = webSession{User: who, Sub: sub, Exp: time.Now().Add(webSessionTTL)}
 	s.saveWebSessions()
 	s.remote.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: tok, Path: webCookiePath(r), MaxAge: int(webSessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})

@@ -35,21 +35,31 @@ const (
 
 func (s *Server) webSessionsFile() string { return filepath.Join(s.remoteDir, "web_sessions.json") }
 
-// loadWebSessions: 로그인 쿠키(의 sha256) → 만료 시각. r.mu 를 잡고 부른다.
+// webSession 은 웹 로그인 하나. User 는 구글 이메일, sso:<아이디>, 또는 codeUser.
+type webSession struct {
+	User string    `json:"user"`
+	Sub  string    `json:"sub,omitempty"`
+	Exp  time.Time `json:"exp"`
+}
+
+// loadWebSessions: 로그인 쿠키(의 sha256) → 세션. 누구인지 없던 예전 형식은 버린다 (다시 로그인). r.mu 를 잡고 부른다.
 func (s *Server) loadWebSessions() {
 	if s.remote.web != nil {
 		return
 	}
-	s.remote.web = map[string]time.Time{}
+	s.remote.web = map[string]webSession{}
 	if b, err := os.ReadFile(s.webSessionsFile()); err == nil {
-		_ = json.Unmarshal(b, &s.remote.web)
+		m := map[string]webSession{}
+		if json.Unmarshal(b, &m) == nil && m != nil {
+			s.remote.web = m
+		}
 	}
 }
 
 func (s *Server) saveWebSessions() {
 	now := time.Now()
 	for k, t := range s.remote.web {
-		if now.After(t) {
+		if now.After(t.Exp) {
 			delete(s.remote.web, k)
 		}
 	}
@@ -115,7 +125,7 @@ func (s *Server) webLoginWith(code string) (string, error) {
 			}
 			tok := base64.RawURLEncoding.EncodeToString(b)
 			s.loadWebSessions()
-			s.remote.web[hashToken(tok)] = now.Add(webSessionTTL)
+			s.remote.web[hashToken(tok)] = webSession{User: codeUser, Exp: now.Add(webSessionTTL)}
 			s.saveWebSessions()
 			return tok, nil
 		}
@@ -124,15 +134,15 @@ func (s *Server) webLoginWith(code string) (string, error) {
 	return "", &core.Error{Status: 403, Code: "bad_code", Message: "코드가 틀렸거나 만료됨 (이 PC 에서 atalk remote web 으로 새로 받으세요)"}
 }
 
-func (s *Server) webSessionOK(tok string) bool {
+func (s *Server) webSession(tok string) (webSession, bool) {
 	if tok == "" {
-		return false
+		return webSession{}, false
 	}
 	s.remote.mu.Lock()
 	defer s.remote.mu.Unlock()
 	s.loadWebSessions()
-	exp, ok := s.remote.web[hashToken(tok)]
-	return ok && time.Now().Before(exp)
+	ses, ok := s.remote.web[hashToken(tok)]
+	return ses, ok && ses.User != "" && time.Now().Before(ses.Exp)
 }
 
 func (s *Server) dropWebSession(tok string) {
@@ -149,7 +159,7 @@ func (s *Server) ClearWebSessions() int {
 	defer s.remote.mu.Unlock()
 	s.loadWebSessions()
 	n := len(s.remote.web)
-	s.remote.web = map[string]time.Time{}
+	s.remote.web = map[string]webSession{}
 	s.saveWebSessions()
 	return n
 }
@@ -191,6 +201,19 @@ func webCookiePath(r *http.Request) string {
 	return "/"
 }
 
+// webWho 는 이 브라우저가 어드민인지, 보기 전용 사용자인지 (둘 다 아니면 false, nil).
+func (s *Server) webWho(r *http.Request) (bool, *WebUser) {
+	ck, err := r.Cookie(webCookie)
+	if err != nil {
+		return false, nil
+	}
+	ses, ok := s.webSession(ck.Value)
+	if !ok {
+		return false, nil
+	}
+	return s.webIdentity(ses)
+}
+
 // webOrAgent 는 원격 포트의 맨 앞 라우터: 에이전트 토큰 요청은 api 로, 로그인한 브라우저는 로컬 화면 라우터로.
 func (s *Server) webOrAgent(api http.Handler) http.Handler {
 	inner := s.routes()
@@ -210,6 +233,9 @@ func (s *Server) webOrAgent(api http.Handler) http.Handler {
 		case "/auth/google":
 			s.googleStart(w, r)
 			return
+		case "/auth/request":
+			s.webRequest(w, r)
+			return
 		case "/auth/sso":
 			s.ssoStart(w, r)
 			return
@@ -226,7 +252,16 @@ func (s *Server) webOrAgent(api http.Handler) http.Handler {
 				return
 			}
 		}
-		if ck, err := r.Cookie(webCookie); err == nil && s.webSessionOK(ck.Value) {
+		admin, member := s.webWho(r)
+		if member != nil {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				writeErr(w, &core.Error{Status: 403, Code: "view_only", Message: "보기 전용 사용자는 바꿀 수 없음"})
+				return
+			}
+			s.memberRoutes(member).ServeHTTP(w, r)
+			return
+		}
+		if admin {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
 				writeErr(w, &core.Error{Status: 403, Code: "forbidden_origin", Message: "다른 출처에서 온 쓰기 요청은 받지 않음"})
 				return
@@ -278,7 +313,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request, msg string) {
 		googleBtn += `<a class="gbtn" href="` + webPrefix(r) + `/auth/google">Google 계정으로 로그인</a>`
 	}
 	if googleBtn != "" {
-		googleBtn += `<p class="hint">이 PC 에 등록된 사용자만 들어올 수 있습니다.</p>`
+		googleBtn += `<p class="hint">이 PC 에 등록된 사용자만 들어올 수 있습니다. 등록되지 않았으면 로그인한 뒤 접속을 신청할 수 있습니다.</p>`
 		if code == "" {
 			codeOpen = ""
 		}

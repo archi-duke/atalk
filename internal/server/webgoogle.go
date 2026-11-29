@@ -18,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +42,6 @@ type GoogleConfig struct {
 }
 
 func (s *Server) googleFile() string   { return filepath.Join(s.remoteDir, "google.json") }
-func (s *Server) webUsersFile() string { return filepath.Join(s.remoteDir, "web_users.json") }
 
 func (s *Server) googleConfig() (GoogleConfig, bool) {
 	var g GoogleConfig
@@ -90,47 +88,6 @@ func (s *Server) SetGoogle(g GoogleConfig) error {
 	b, _ := json.MarshalIndent(g, "", "  ")
 	defer s.gcfg.Store(nil)
 	return os.WriteFile(s.googleFile(), b, 0o600)
-}
-
-// WebUsers 는 웹 화면에 들어올 수 있는 구글 계정 이메일 (소문자).
-func (s *Server) WebUsers() []string {
-	var u []string
-	if b, err := os.ReadFile(s.webUsersFile()); err == nil {
-		_ = json.Unmarshal(b, &u)
-	}
-	if u == nil {
-		u = []string{}
-	}
-	return u
-}
-
-// SetWebUser 는 허용 목록에 넣거나(on) 뺀다. 구글은 이메일, 사내 SSO 는 "sso:<로그인 아이디>".
-func (s *Server) SetWebUser(email string, on bool) ([]string, error) {
-	email = strings.ToLower(strings.TrimSpace(email))
-	if id, sso := strings.CutPrefix(email, ssoPrefix); sso {
-		if !loginIDRe.MatchString(id) {
-			return nil, &core.Error{Status: 400, Code: "bad_user", Message: "sso: 뒤에 SSO 로그인 아이디가 필요함 (예: sso:duke.kimm)"}
-		}
-	} else if !strings.Contains(email, "@") {
-		return nil, &core.Error{Status: 400, Code: "bad_email", Message: "구글 이메일 주소 또는 sso:<SSO 아이디> 가 필요함"}
-	}
-	s.remote.mu.Lock()
-	defer s.remote.mu.Unlock()
-	u := s.WebUsers()
-	i := slices.Index(u, email)
-	switch {
-	case on && i < 0:
-		u = append(u, email)
-	case !on && i >= 0:
-		u = slices.Delete(u, i, i+1)
-	default:
-		return u, nil
-	}
-	if err := os.MkdirAll(s.remoteDir, 0o700); err != nil {
-		return nil, err
-	}
-	b, _ := json.MarshalIndent(u, "", "  ")
-	return u, os.WriteFile(s.webUsersFile(), b, 0o600)
 }
 
 func randToken(n int) string {
@@ -190,22 +147,18 @@ func (s *Server) googleCallback(w http.ResponseWriter, r *http.Request) {
 		fail("로그인 요청이 만료됐거나 맞지 않습니다. 다시 시도하세요.")
 		return
 	}
-	email, err := googleExchange(g, r.URL.Query().Get("code"), nonce)
+	email, sub, err := googleExchange(g, r.URL.Query().Get("code"), nonce)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	if !slices.Contains(s.WebUsers(), email) {
-		fail(email + " 은 등록되지 않은 계정입니다. 이 PC 에서 atalk remote web users add " + email + " 로 등록하세요.")
-		return
-	}
-	s.webLoggedIn(w, r, email)
+	s.webVerified(w, r, email, sub)
 }
 
 // googleExchange 는 인가 코드를 id_token 으로 바꾸고 확인된 이메일(소문자)을 돌려준다.
-func googleExchange(g GoogleConfig, code, nonce string) (string, error) {
+func googleExchange(g GoogleConfig, code, nonce string) (string, string, error) {
 	if code == "" {
-		return "", errors.New("구글에서 받은 코드가 없습니다.")
+		return "", "", errors.New("구글에서 받은 코드가 없습니다.")
 	}
 	resp, err := googleHTTP.PostForm(googleTokenURL, url.Values{
 		"code":          {code},
@@ -215,7 +168,7 @@ func googleExchange(g GoogleConfig, code, nonce string) (string, error) {
 		"grant_type":    {"authorization_code"},
 	})
 	if err != nil {
-		return "", errors.New("구글에 연결하지 못했습니다: " + err.Error())
+		return "", "", errors.New("구글에 연결하지 못했습니다: " + err.Error())
 	}
 	defer resp.Body.Close()
 	var tr struct {
@@ -224,18 +177,19 @@ func googleExchange(g GoogleConfig, code, nonce string) (string, error) {
 		Desc    string `json:"error_description"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&tr); err != nil || tr.IDToken == "" {
-		return "", errors.New("구글 토큰을 받지 못했습니다: " + strings.TrimSpace(tr.Error+" "+tr.Desc))
+		return "", "", errors.New("구글 토큰을 받지 못했습니다: " + strings.TrimSpace(tr.Error+" "+tr.Desc))
 	}
 	parts := strings.Split(tr.IDToken, ".")
 	if len(parts) != 3 {
-		return "", errors.New("구글 토큰 형식이 이상합니다.")
+		return "", "", errors.New("구글 토큰 형식이 이상합니다.")
 	}
 	b, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", errors.New("구글 토큰을 읽지 못했습니다.")
+		return "", "", errors.New("구글 토큰을 읽지 못했습니다.")
 	}
 	var c struct {
 		Iss      string `json:"iss"`
+		Sub      string `json:"sub"`
 		Aud      string `json:"aud"`
 		Exp      int64  `json:"exp"`
 		Email    string `json:"email"`
@@ -243,21 +197,21 @@ func googleExchange(g GoogleConfig, code, nonce string) (string, error) {
 		Nonce    string `json:"nonce"`
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
-		return "", errors.New("구글 토큰을 읽지 못했습니다.")
+		return "", "", errors.New("구글 토큰을 읽지 못했습니다.")
 	}
 	switch {
 	case c.Iss != "https://accounts.google.com" && c.Iss != "accounts.google.com":
-		return "", errors.New("구글이 발급한 토큰이 아닙니다.")
+		return "", "", errors.New("구글이 발급한 토큰이 아닙니다.")
 	case c.Aud != g.ClientID:
-		return "", errors.New("이 앱용 토큰이 아닙니다.")
+		return "", "", errors.New("이 앱용 토큰이 아닙니다.")
 	case time.Now().Unix() > c.Exp:
-		return "", errors.New("구글 토큰이 만료됐습니다. 다시 시도하세요.")
+		return "", "", errors.New("구글 토큰이 만료됐습니다. 다시 시도하세요.")
 	case nonce == "" || subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(nonce)) != 1:
-		return "", errors.New("로그인 요청이 맞지 않습니다. 다시 시도하세요.")
-	case c.Email == "" || !c.Verified:
-		return "", errors.New("구글에서 확인된 이메일이 없습니다.")
+		return "", "", errors.New("로그인 요청이 맞지 않습니다. 다시 시도하세요.")
+	case c.Sub == "" || c.Email == "" || !c.Verified:
+		return "", "", errors.New("구글에서 확인된 이메일이 없습니다.")
 	}
-	return strings.ToLower(c.Email), nil
+	return strings.ToLower(c.Email), c.Sub, nil
 }
 
 const defaultGoogleCallback = "/auth/google/callback"
