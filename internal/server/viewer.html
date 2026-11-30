@@ -1007,17 +1007,18 @@ document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
 // ───────── 대화창 ─────────
 let chat = null; // { room, messages, logs }
 // 방마다 입력 상태(받는 대상 @이름·쓰던 글·답장 대상)를 따로 기억한다 — 방을 바꾸면 그 방에서 하던 상태로 (이 브라우저에만)
-let lastLead = null, draftTimer = 0; // 입력창: 마지막으로 그린 @대상 부분, 쓰던 글 저장 타이머
+// picked: 고른 받는 대상 (에이전트 id 들, ["ALL"] = 방 전체, null = 방장). 이름이 아니라 id 라서 공백·같은 이름·이름 변경에 영향받지 않는다
+let picked = null, lastLead = null, draftTimer = 0; // lastLead: 마지막으로 그린, 입력창에 직접 친 @대상
 let drafts = (() => { try { return JSON.parse(localGet("atalk.drafts") || "{}") || {}; } catch { return {}; } })();
 function saveDraft(room) {
   if (!room || DATA) return;
   const text = ta.value, reply = replyTo && replyTo.room === room ? replyTo : null;
-  if (text || reply) drafts[room] = { text, reply }; else delete drafts[room];
+  if (text || reply || picked) drafts[room] = { text, reply, to: picked }; else delete drafts[room];
   localSet("atalk.drafts", JSON.stringify(drafts));
 }
 function restoreDraft(room) {
   const d = drafts[room] || {};
-  ta.value = d.text || ""; replyTo = d.reply || null; lastLead = null;
+  ta.value = d.text || ""; replyTo = d.reply || null; picked = d.to || null; lastLead = null;
   grow(); renderReplying();
 }
 function openRoom(r) {
@@ -1557,7 +1558,7 @@ setInterval(tickTyping, 1000);
 
 // ───────── 입력 (사람 메시지) ─────────
 // 웹에서 쓴 말은 "별칭@방장" 사람 메시지로 보낸다 (방장이 없으면 방에 있는 첫 멤버를 통해).
-// 받는 대상: 앞에 "@이름" 이 있으면 그 에이전트, 없으면 방장.
+// 받는 대상: 위의 버튼으로 고른 에이전트(picked), 없으면 방장. 앞에 "@이름" 을 직접 치면 이번 말은 그 에이전트.
 let alias = "사용자", via = null, ownerId = null;
 function renderCompose(room) {
   const form = $("#compose"), bar = $("#targets");
@@ -1575,34 +1576,58 @@ function renderCompose(room) {
   ownerId = owner ? owner.agent : null;
   via = (owner || live[0]).agent;
   const targets = currentTargets();
-  const tokenOf = (m) => (/\s/.test(m.name) ? m.agent : m.name);
-  bar.innerHTML = '<span>' + esc(alias) + ' →</span><button type="button" data-name="모두" class="' + (targets.includes("ALL") ? "on" : "") + '">모두</button>' + live.map((m) =>
-    '<button type="button" data-name="' + esc(tokenOf(m)) + '" class="' + (targets.includes(m.agent) ? "on" : "") + '">' + esc(m.name) + (m.role === "owner" ? " (방장)" : "") + "</button>").join("");
-  // 여러 명 선택: 누를 때마다 그 대상을 켜고 끈다 (@이름 @이름 …). "모두" 는 혼자만
+  const btn = (id, text) => '<button type="button" data-to="' + esc(id) + '" class="' + (targets.includes(id) ? "on" : "") + '">' + esc(text) + "</button>";
+  bar.innerHTML = '<span>' + esc(alias) + ' →</span>' + btn("ALL", "모두") + live.map((m) => btn(m.agent, m.name + (m.role === "owner" ? " (방장)" : ""))).join("");
+  // 여러 명 선택: 누를 때마다 그 대상을 켜고 끈다. "모두" 는 혼자만. 입력창에 직접 친 @이름 은 여기로 옮긴다
   bar.querySelectorAll("button").forEach((b) => (b.onclick = () => {
-    const body = ta.value.replace(/^(@\S+\s*)+/, "");
-    let names;
-    if (b.dataset.name === "모두") names = targets.includes("ALL") ? [] : ["모두"];
+    const id = b.dataset.to, typed = typedMentions(), now = currentTargets();
+    if (id === "ALL") picked = now.includes("ALL") ? null : ["ALL"];
     else {
-      const explicit = /^@/.test(ta.value); // @ 없이 기본(방장)인 상태에서 누르면 그 사람만 새로 고른다
-      names = explicit ? targets.filter((t) => t !== "ALL").map((id) => { const m = live.find((x) => x.agent === id); return m ? tokenOf(m) : id; }) : [];
-      names = names.includes(b.dataset.name) ? names.filter((n) => n !== b.dataset.name) : [...names, b.dataset.name];
+      const cur = typed || picked ? now.filter((t) => t !== "ALL") : []; // 기본(방장)인 상태에서 누르면 그 사람만 새로 고른다
+      picked = cur.includes(id) ? cur.filter((t) => t !== id) : [...cur, id];
+      if (!picked.length) picked = null;
     }
-    ta.value = (names.length ? names.map((n) => "@" + n).join(" ") + " " : "") + body;
-    ta.focus(); grow(); renderTargets();
+    if (typed) ta.value = typed.body;
+    ta.focus(); grow(); renderTargets(); saveDraft(selected);
   }));
   const who = targets.filter((t) => t !== "ALL").map(nameOf).join(", ");
   ta.placeholder = (targets.includes("ALL") || !who ? "방 전체에" : who + "에게") + " 보내기 · 위에서 여러 명 선택 가능 (@모두 = 방 전체)";
-  ta.title = "@이름 으로 받는 에이전트 지정 — 여러 명이면 @이름 @이름 (없으면 방장, @모두 는 방 전체) · Enter 보내기, Shift+Enter 줄바꿈";
+  ta.title = "@이름 으로 받는 에이전트 지정 — 여러 명이면 @이름 @이름, 이름이 헷갈리면 @\"이름\" (없으면 방장, @모두 는 방 전체) · Enter 보내기, Shift+Enter 줄바꿈";
 }
-// 입력 내용 앞의 @이름들 → 대상 에이전트 id 목록 (없으면 방장, @모두 면 ["ALL"])
+// 입력창 앞에 직접 친 @이름들 → { to, body } (@ 로 시작하지 않으면 null). core.SplitMentions 와 같은 규칙:
+// 멤버 이름 중 긴 것부터 맞춰 보고 (공백 있는 이름), 헷갈리면 @"이름". 받는 대상 표시용 — 보낼 때는 서버가 정한다
+const ALL_NAMES = ["모두", "전체", "all", "everyone"];
+function typedMentions() {
+  let rest = ta.value.trim();
+  if (!rest.startsWith("@")) return null;
+  const members = chat?.room.members || [], low = (s) => s.toLowerCase(), ends = (s) => !s || /^[ \t\r\n,]/.test(s);
+  const names = [...ALL_NAMES, ...members.flatMap((m) => [m.agent, m.name])].filter(Boolean).sort((a, b) => b.length - a.length);
+  const found = [];
+  while (rest.startsWith("@")) {
+    for (;;) {
+      rest = rest.replace(/^@+/, "");
+      const q = rest.match(/^"([^"]*)"/);
+      const n = q ? null : names.find((x) => low(rest.slice(0, x.length)) === low(x) && ends(rest.slice(x.length)));
+      const m = q ? q[1] : n ? rest.slice(0, n.length) : rest.match(/^[^ \t\r\n,]*/)[0];
+      rest = rest.slice(q ? q[0].length : m.length);
+      if (m.trim()) found.push(m.trim());
+      if (!rest.startsWith(",")) break;
+      rest = rest.slice(1);
+      if (ends(rest)) break;
+    }
+    rest = rest.trim();
+  }
+  const to = found.some((n) => ALL_NAMES.includes(low(n))) ? ["ALL"]
+    : found.map((n) => (members.find((x) => x.agent === n || low(x.name) === low(n)) || {}).agent).filter(Boolean);
+  return { to, body: rest, named: found.length > 0 };
+}
+// 받는 대상 에이전트 id 목록 (방 전체면 ["ALL"])
 function currentTargets() {
-  const lead = (ta.value.match(/^(@\S+\s*)+/) || [""])[0];
-  const names = lead.split(/\s+/).filter(Boolean).flatMap((t) => t.slice(1).split(",")).filter(Boolean);
-  if (!names.length) return ownerId ? [ownerId] : [];
-  if (names.some((n) => ["모두", "전체", "all", "everyone"].includes(n.toLowerCase()))) return ["ALL"]; // 방 전체
+  const typed = typedMentions();
+  if (typed && typed.named) return typed.to;
   const members = chat?.room.members || [];
-  return names.map((n) => (members.find((x) => x.agent === n || x.name === n || x.name.toLowerCase() === n.toLowerCase()) || {}).agent).filter(Boolean);
+  const to = (picked || []).filter((id) => id === "ALL" || members.some((m) => m.agent === id));
+  return to.length ? to : ownerId ? [ownerId] : [];
 }
 function renderTargets() { if (chat) renderCompose(chat.room); }
 // 말풍선 답장하기: 그 말에 대한 답장(reply_to)으로, 그 말풍선을 쓴 에이전트에게만 보낸다
@@ -1610,9 +1635,9 @@ let replyTo = null; // { seq, room, from }
 function startReply(m) {
   if (!m || !chat) return;
   replyTo = { seq: m.seq, room: chat.room.room_id, from: m.from };
-  const mem = chat.room.members.find((x) => x.agent === m.from);
-  const tok = mem && !/\s/.test(mem.name) ? mem.name : m.from;
-  ta.value = "@" + tok + " " + ta.value.replace(/^(@\S+\s*)+/, "");
+  const typed = typedMentions();
+  if (typed) ta.value = typed.body;
+  picked = [m.from];
   renderReplying(); renderTargets(); grow(); ta.focus(); saveDraft(selected);
 }
 // 미리 보기용 첫 줄: 마크다운 기호·표 줄을 걷어 낸 첫 글 줄
@@ -1641,7 +1666,7 @@ const grow = () => {
 // 받는 대상 줄은 앞의 @이름 부분이 바뀔 때만 다시 그린다. 쓰던 글 저장은 잠깐 멈췄을 때
 ta.addEventListener("input", () => {
   grow();
-  const lead = (ta.value.match(/^(@\S+\s*)+/) || [""])[0];
+  const typed = typedMentions(), lead = typed ? typed.to.join() + "|" + typed.named : "";
   if (lead !== lastLead) { lastLead = lead; renderTargets(); }
   clearTimeout(draftTimer); const room = selected; draftTimer = setTimeout(() => { if (selected === room) saveDraft(room); }, 300); // 방을 옮길 때는 옮기기 전에 바로 저장됨
 });
@@ -1653,23 +1678,25 @@ $("#compose").onsubmit = async (e) => {
   e.preventDefault();
   const text = ta.value.trim();
   if (!text || !chat) return;
-  const reply = replyTo && replyTo.room === chat.room.room_id ? replyTo : null;
+  const reply = replyTo && replyTo.room === chat.room.room_id ? replyTo : null, typed = typedMentions();
   const sentIn = chat.room.room_id;
   $("#send").disabled = true; $("#sendErr").textContent = "";
   try {
     const res = await fetch("/rooms/" + encodeURIComponent(sentIn) + "/say", {
       method: "POST", headers: { "content-type": "application/json" },
-      // 답장: 그 말풍선을 쓴 에이전트에게만. 아니면 @ 가 없을 때 방장에게 (방장 id 를 앞에 붙임)
-      body: JSON.stringify(reply
-        ? { agent: via, text: "@" + reply.from + " " + text.replace(/^(@\S+\s*)+/, ""), reply_to: reply.seq }
-        : { agent: via, text: text.startsWith("@") || !ownerId ? text : "@" + ownerId + " " + text }),
+      // 받는 대상은 글과 따로 id 로 보낸다. 직접 친 @이름 만 글 그대로 보내 서버가 나눈다. 답장은 그 말풍선을 쓴 에이전트에게만
+      body: JSON.stringify(reply ? { agent: via, to: [reply.from], text: typed ? typed.body : text, reply_to: reply.seq }
+        : typed && typed.named ? { agent: via, text }
+        : { agent: via, to: currentTargets().filter((t) => t !== "ALL"), text }),
     }).then((r) => r.json());
     if (!res.ok) throw new Error(res.error?.message || "보내지 못함");
     lastSentAt = Date.now();
     if (reply) { replyTo = null; renderReplying(); }
-    // 고른 받는 대상(@이름)은 남겨 둔다 — 다음 말도 같은 상대에게 (지우면 방장)
-    const keep = (text.match(/^(@\S+\s*)+/) || [""])[0].trim();
-    ta.value = keep ? keep + " " : ""; grow(); renderTargets(); saveDraft(selected);
+    // 받는 대상은 남겨 둔다 — 다음 말도 같은 상대에게. 직접 친 @이름 은 서버가 정한 대상으로 버튼에 옮긴다
+    if (selected === sentIn) {
+      if (typed && typed.named && !reply) picked = res.message.to && res.message.to.length ? res.message.to : ["ALL"];
+      ta.value = ""; grow(); renderTargets(); saveDraft(selected);
+    } else { drafts[sentIn] = { ...drafts[sentIn], text: "", reply: null }; localSet("atalk.drafts", JSON.stringify(drafts)); }
     // 바로 다음 번호면 받은 말을 그대로 붙여 곧바로 보이고, 나머지(처리 기록 등)는 뒤에서 읽는다
     const ms = chat && chat.messages || [], mine = res.message;
     if (mine && chat && chat.room.room_id === sentIn && mine.seq === (ms.length ? ms[ms.length - 1].seq : 0) + 1) {

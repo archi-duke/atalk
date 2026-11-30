@@ -2730,20 +2730,44 @@ func samePrompt(recorded, prompt string) bool {
 	return n > 0 && string(a[:n]) == string(b[:n])
 }
 
-// SplitMentions 는 본문 앞쪽의 "@이름" 토큰들을 떼어 낸다. "@오프1 @오프2 안녕" → [오프1 오프2], "안녕".
-func SplitMentions(text string) (mentions []string, body string) {
+// SplitMentions 는 본문 앞쪽의 "@이름" 들을 떼어 낸다. "@오프1 @오프2 안녕" → [오프1 오프2], "안녕".
+// names(방 멤버의 이름·id) 중 가장 긴 것부터 맞춰 보므로 공백이 있는 이름도 된다. 헷갈리면 @"이름" 으로 감싼다.
+// 맞는 이름이 없으면 공백(또는 쉼표)까지를 이름으로 본다. viewer.html 의 splitMentions 와 같은 규칙.
+func SplitMentions(text string, names ...string) (mentions []string, body string) {
+	names = append([]string{"모두", "전체", "all", "everyone"}, names...)
+	sort.SliceStable(names, func(i, j int) bool { return len(names[i]) > len(names[j]) })
+	ends := func(s string) bool { return s == "" || strings.ContainsAny(s[:1], " \t\r\n,") }
 	rest := strings.TrimSpace(text)
 	for strings.HasPrefix(rest, "@") {
-		end := strings.IndexAny(rest, " \t\r\n")
-		if end < 0 {
-			end = len(rest)
-		}
-		for _, m := range strings.Split(rest[1:end], ",") {
-			if m = strings.TrimSpace(strings.TrimPrefix(m, "@")); m != "" {
+		for {
+			rest = strings.TrimLeft(rest, "@")
+			m := ""
+			if q := strings.TrimPrefix(rest, "\""); q != rest && strings.Contains(q, "\"") {
+				m, rest, _ = strings.Cut(q, "\"")
+			} else {
+				end := strings.IndexAny(rest, " \t\r\n,")
+				if end < 0 {
+					end = len(rest)
+				}
+				for _, n := range names {
+					if n != "" && len(rest) >= len(n) && strings.EqualFold(rest[:len(n)], n) && ends(rest[len(n):]) {
+						end = len(n)
+						break
+					}
+				}
+				m, rest = rest[:end], rest[end:]
+			}
+			if m = strings.TrimSpace(m); m != "" {
 				mentions = append(mentions, m)
 			}
+			if !strings.HasPrefix(rest, ",") { // "@오프1,오프2"
+				break
+			}
+			if rest = rest[1:]; ends(rest) {
+				break
+			}
 		}
-		rest = strings.TrimSpace(rest[end:])
+		rest = strings.TrimSpace(rest)
 	}
 	return mentions, rest
 }
@@ -2762,7 +2786,14 @@ func (c *Atalk) Say(agent, room, text string) (Message, error) { return c.SayRep
 
 // SayReply 는 Say 에 더해 특정 메시지에 대한 답장으로 보낸다 (웹 화면의 말풍선 답장하기).
 func (c *Atalk) SayReply(agent, room, text string, replyTo *int) (Message, error) {
-	mentions, body := SplitMentions(text)
+	var names []string
+	_ = c.guard(func() error {
+		for _, e := range c.membersOf(room) {
+			names = append(names, e.agent, c.nameOf(e.agent))
+		}
+		return nil
+	})
+	mentions, body := SplitMentions(text, names...)
 	if body == "" {
 		return Message{}, bad("empty_body", "보낼 내용이 없음")
 	}
@@ -2806,6 +2837,33 @@ func (c *Atalk) SayReply(agent, room, text string, replyTo *int) (Message, error
 		}
 	}
 	return c.Post(agent, room, PostInput{Type: "chat", To: to, Body: body, Human: true, ReplyTo: replyTo})
+}
+
+// SayTo 는 받는 대상을 본문과 따로 받는다 (to = 에이전트 id 들, 비면 방 전체). 본문은 "@" 로 시작해도 그대로 둔다.
+func (c *Atalk) SayTo(agent, room string, to []string, text string, replyTo *int) (Message, error) {
+	if strings.TrimSpace(text) == "" {
+		return Message{}, bad("empty_body", "보낼 내용이 없음")
+	}
+	var ids []string
+	err := c.guard(func() error {
+		members := map[string]bool{}
+		for _, e := range c.membersOf(room) {
+			members[e.agent] = true
+		}
+		for _, id := range to {
+			if !members[id] {
+				return bad("unknown_mention", "%s 방에 %s(%s) 가 없음", room, c.nameOf(id), id)
+			}
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Message{}, err
+	}
+	return c.Post(agent, room, PostInput{Type: "chat", To: ids, Body: strings.TrimSpace(text), Human: true, ReplyTo: replyTo})
 }
 
 // humanOf 는 에이전트를 쓰는 사람의 별칭: 카드 human → config.json user → "사용자".
