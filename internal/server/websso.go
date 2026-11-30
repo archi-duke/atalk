@@ -182,6 +182,15 @@ func ssoExchange(c SSOConfig, code string) (string, error) {
 	return id, nil
 }
 
+// ssoLenient: 만들어 낸 code 로도 사용자를 돌려주는 SSO 인지 (시험용 목). 그런 SSO 로는 누구나 누구로든 로그인할 수 있다.
+func ssoLenient(c SSOConfig) bool {
+	if c.URL == "" {
+		return false
+	}
+	_, err := ssoExchange(c, "atalk-check-"+randToken(18))
+	return err == nil
+}
+
 func errSuffix(err error) string {
 	if err == nil {
 		return ""

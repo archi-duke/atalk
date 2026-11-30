@@ -1,7 +1,7 @@
 package server
 
 // 웹 사용자: 원격 포트로 들어온 사람이 누구이고 무엇을 할 수 있는지 (remote-server/users.json).
-//   - 어드민은 하나 (구글 이메일, 이 PC 에서만 정함). 이 PC 의 1회용 코드로 로그인한 사람도 어드민.
+//   - 어드민은 한 사람 (구글 이메일 하나와 사내 SSO 아이디 하나, 이 PC 에서만 정함). 이 PC 의 1회용 코드로 로그인한 사람도 어드민.
 //   - 일반 사용자는 보기 전용이고, 어드민이 고른 방만 본다 (webmember.go).
 //   - 등록되지 않은 사람은 본인 확인을 거친 뒤 접속을 신청하고, 어드민이 승인한다.
 //
@@ -52,8 +52,13 @@ type WebUser struct {
 type webUserDB struct {
 	Admin    string     `json:"admin"`
 	AdminSub string     `json:"admin_sub,omitempty"`
+	AdminSSO string     `json:"admin_sso,omitempty"`     // sso:<아이디>
+	SSOURL   string     `json:"admin_sso_url,omitempty"` // 그 아이디를 등록할 때의 SSO 서버. 다른 서버로 바꾸면 어드민이 아니다
 	Users    []*WebUser `json:"users"`
 }
+
+// isAdmin: 어드민으로 등록된 아이디인지 (들어와도 되는지는 webVerified·webIdentity 가 따로 확인).
+func (d *webUserDB) isAdmin(id string) bool { return id != "" && (id == d.Admin || id == d.AdminSSO) }
 
 func (d *webUserDB) find(id string) *WebUser {
 	for _, u := range d.Users {
@@ -164,31 +169,71 @@ func normUser(id string) (string, error) {
 	return id, nil
 }
 
-// SetWebAdmin 은 어드민 이메일을 정한다 ("" 이면 없앰). 이 PC 에서만.
-func (s *Server) SetWebAdmin(email string) error {
-	email = strings.TrimSpace(email)
-	if email != "" {
+// SetWebAdmin 은 어드민을 정한다: 구글 이메일 또는 sso:<아이디> (각각 하나, "" 이면 둘 다 없앰). 이 PC 에서만.
+func (s *Server) SetWebAdmin(id string) error {
+	ssoURL := ""
+	if id = strings.TrimSpace(id); id != "" {
 		var err error
-		if email, err = normUser(email); err != nil {
+		if id, err = normUser(id); err != nil {
 			return err
 		}
-		if strings.HasPrefix(email, ssoPrefix) {
-			return &core.Error{Status: 400, Code: "bad_email", Message: "어드민은 구글 이메일이어야 함"}
+		if strings.HasPrefix(id, ssoPrefix) {
+			c, ok := s.ssoConfig()
+			if !ok {
+				return &core.Error{Status: 409, Code: "no_sso", Message: "사내 SSO 설정이 먼저 필요함: atalk remote web sso SSO주소 --base 이화면주소"}
+			}
+			if ssoLenient(c) {
+				return &core.Error{Status: 409, Code: "sso_lenient", Message: "이 SSO 는 가짜 code 도 받아 주는 시험용이라 어드민으로 쓸 수 없음 (누구나 어드민이 됨): " + c.URL}
+			}
+			ssoURL = c.URL
 		}
 	}
-	old := ""
+	var drop []string // 예전 어드민의 로그인, 새 어드민이 일반 사용자였을 때의 로그인을 끊음
 	err := s.editUsers(func(d *webUserDB) error {
-		old = d.Admin
-		if d.Admin != email {
-			d.Admin, d.AdminSub = email, ""
+		if ssoURL == "" && d.Admin != id {
+			drop = append(drop, d.Admin, id)
+			d.Admin, d.AdminSub = id, ""
 		}
-		d.Users = slices.DeleteFunc(d.Users, func(u *WebUser) bool { return u.ID == email })
+		if (id == "" || ssoURL != "") && (d.AdminSSO != id || d.SSOURL != ssoURL) {
+			drop = append(drop, d.AdminSSO, id)
+			d.AdminSSO, d.SSOURL = id, ssoURL
+		}
+		d.Users = slices.DeleteFunc(d.Users, func(u *WebUser) bool { return u.ID == id })
 		return nil
 	})
-	if err == nil && old != email { // 예전 어드민의 로그인, 새 어드민이 일반 사용자였을 때의 로그인을 끊음
-		s.dropUserSessions(old, email)
+	if err == nil && len(drop) > 0 {
+		s.dropUserSessions(drop...)
 	}
 	return err
+}
+
+// RemoveWebAdmin 은 어드민 하나(구글 이메일 또는 sso:<아이디>)만 없앤다. 이 PC 에서만.
+func (s *Server) RemoveWebAdmin(id string) error {
+	id, err := normUser(id)
+	if err != nil {
+		return err
+	}
+	err = s.editUsers(func(d *webUserDB) error {
+		switch id {
+		case d.Admin:
+			d.Admin, d.AdminSub = "", ""
+		case d.AdminSSO:
+			d.AdminSSO, d.SSOURL = "", ""
+		default:
+			return &core.Error{Status: 404, Code: "not_found", Message: "그런 어드민이 없음"}
+		}
+		return nil
+	})
+	if err == nil {
+		s.dropUserSessions(id)
+	}
+	return err
+}
+
+// ssoAdminOK: SSO 어드민을 등록할 때와 같은 SSO 서버를 지금도 쓰는지.
+func (s *Server) ssoAdminOK(d *webUserDB) bool {
+	c, ok := s.ssoConfig()
+	return ok && d.AdminSSO != "" && c.URL == d.SSOURL
 }
 
 // WebUsers 는 승인된 일반 사용자의 아이디.
@@ -215,7 +260,7 @@ func (s *Server) SetWebUser(id string, on bool) ([]string, error) {
 			d.Users = slices.DeleteFunc(d.Users, func(u *WebUser) bool { return u.ID == id })
 			return nil
 		}
-		if id == d.Admin {
+		if d.isAdmin(id) {
 			return &core.Error{Status: 400, Code: "is_admin", Message: "이미 어드민임"}
 		}
 		now := time.Now()
@@ -299,6 +344,9 @@ func (s *Server) webIdentity(ses webSession) (bool, *WebUser) {
 	if d.Admin != "" && ses.User == d.Admin {
 		return ses.Sub != "" && ses.Sub == d.AdminSub, nil
 	}
+	if d.AdminSSO != "" && ses.User == d.AdminSSO {
+		return ses.Sub == "" && s.ssoAdminOK(d), nil
+	}
 	if u := d.find(ses.User); u != nil && u.Status == userApproved && u.Sub == ses.Sub {
 		return false, u
 	}
@@ -314,7 +362,19 @@ func (s *Server) webVerified(w http.ResponseWriter, r *http.Request, id, sub str
 		waiting
 	)
 	result := refused
+	// 어드민은 PC 를 조작할 수 있으므로, 같은 주소의 SSO 가 시험용(아무 code 나 받음)으로 바뀌지 않았는지 들어올 때마다 본다 (명단 잠금 밖에서)
+	lenient := false
+	if d, err := s.readUsers(); err == nil && id == d.AdminSSO && id != "" {
+		c, _ := s.ssoConfig()
+		lenient = ssoLenient(c)
+	}
 	err := s.editUsers(func(d *webUserDB) error {
+		if d.AdminSSO != "" && id == d.AdminSSO {
+			if sub == "" && !lenient && s.ssoAdminOK(d) {
+				result = in
+			}
+			return nil
+		}
 		if d.Admin != "" && id == d.Admin {
 			if sub != "" && (d.AdminSub == "" || d.AdminSub == sub) {
 				d.AdminSub, result = sub, in
@@ -395,7 +455,7 @@ func (s *Server) webRequest(w http.ResponseWriter, r *http.Request) {
 	}
 	full := false
 	err = s.editUsers(func(d *webUserDB) error {
-		if t.id == d.Admin || d.find(t.id) != nil { // 그사이 등록·신청·차단됨: 그대로 둠
+		if d.isAdmin(t.id) || d.find(t.id) != nil { // 그사이 등록·신청·차단됨: 그대로 둠
 			return nil
 		}
 		n := 0
@@ -418,7 +478,7 @@ func (s *Server) webRequest(w http.ResponseWriter, r *http.Request) {
 	s.webNotice(w, r, "접속을 신청했습니다", "어드민이 승인한 뒤 다시 로그인하세요. 신청은 7일 동안 유지됩니다.", false)
 }
 
-// webUserRoutes 는 사용자 관리 (이 PC 또는 로그인한 어드민). 어드민 이메일은 이 PC 에서만.
+// webUserRoutes 는 사용자 관리 (이 PC 또는 로그인한 어드민). 어드민은 이 PC 에서만 정한다.
 func (s *Server) webUserRoutes(h func(string, handler)) {
 	view := func(r *http.Request) (any, error) {
 		d, err := s.readUsers()
@@ -429,15 +489,25 @@ func (s *Server) webUserRoutes(h func(string, handler)) {
 		for _, u := range d.Users {
 			users = append(users, map[string]any{"id": u.ID, "status": u.Status, "rooms": u.Rooms, "requested_at": u.Requested, "last_login": u.LastLogin})
 		}
-		return map[string]any{"admin": d.Admin, "users": users, "local": !isRemoteWeb(r)}, nil
+		return map[string]any{"admin": d.Admin, "admin_sso": d.AdminSSO, "admin_sso_ok": s.ssoAdminOK(d), "users": users, "local": !isRemoteWeb(r)}, nil
 	}
 	h("GET /admin/web/users", func(w http.ResponseWriter, r *http.Request) (any, error) { return view(r) })
+	localOnly := &core.Error{Status: 403, Code: "local_only", Message: "어드민은 이 PC 에서만 바꿀 수 있음"}
+	h("DELETE /admin/web/admin/{id}", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if isRemoteWeb(r) {
+			return nil, localOnly
+		}
+		if err := s.RemoveWebAdmin(r.PathValue("id")); err != nil {
+			return nil, err
+		}
+		return view(r)
+	})
 	h("PUT /admin/web/admin", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		if isRemoteWeb(r) {
-			return nil, &core.Error{Status: 403, Code: "local_only", Message: "어드민 이메일은 이 PC 에서만 바꿀 수 있음"}
+			return nil, localOnly
 		}
 		var b struct {
-			Email string `json:"email"`
+			Email string `json:"email"` // 구글 이메일 또는 sso:<아이디>
 		}
 		if err := readBody(r, &b); err != nil {
 			return nil, err

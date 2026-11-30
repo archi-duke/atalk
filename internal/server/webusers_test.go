@@ -89,7 +89,7 @@ func TestWebUsers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := wt.srv.SetWebAdmin("sso:boss"); err == nil {
-		t.Fatal("SSO 아이디는 어드민이 될 수 없음")
+		t.Fatal("SSO 설정이 없으면 SSO 어드민을 등록할 수 없음")
 	}
 	admin := wt.browser()
 	wt.verify(admin, "boss@example.com", "s-boss")

@@ -278,7 +278,7 @@ func runWebSSO(lc *client.Client, at args, out func(any, string)) {
 	show(s)
 }
 
-// runWebUsers: atalk remote web admin [이메일|off], users [add|remove|approve|deny|block|rooms 사용자 [--rooms a,b]]
+// runWebUsers: atalk remote web admin [이메일|sso:아이디|remove 어드민|off], users [add|remove|approve|deny|block|rooms 사용자 [--rooms a,b]]
 func runWebUsers(lc *client.Client, at args, out func(any, string)) {
 	const usage = "atalk remote web users [add|remove|approve|deny|block|rooms 사용자 [--rooms 방,방]]"
 	if at.pos[1] == "admin" {
@@ -287,7 +287,15 @@ func runWebUsers(lc *client.Client, at args, out func(any, string)) {
 			if email == "off" {
 				email = ""
 			}
-			_, err := lc.SetWebAdmin(email)
+			var err error
+			if email == "remove" {
+				if len(at.pos) < 4 {
+					fail("bad_arg", "atalk remote web admin remove 이메일|sso:아이디")
+				}
+				_, err = lc.RemoveWebAdmin(at.pos[3])
+			} else {
+				_, err = lc.SetWebAdmin(email)
+			}
 			check(err)
 		}
 	} else if len(at.pos) > 2 {
@@ -322,8 +330,17 @@ func runWebUsers(lc *client.Client, at args, out func(any, string)) {
 	l, err := lc.WebUserList()
 	check(err)
 	admin := l.Admin
+	if l.AdminSSO != "" {
+		if admin != "" {
+			admin += ", "
+		}
+		admin += l.AdminSSO
+		if !l.SSOOK {
+			admin += " (지금 못 씀: SSO 가 꺼졌거나 등록할 때와 다른 서버)"
+		}
+	}
 	if admin == "" {
-		admin = "(없음)  정하기: atalk remote web admin 구글이메일"
+		admin = "(없음)  정하기: atalk remote web admin 구글이메일 또는 sso:아이디"
 	}
 	lines := []string{"어드민: " + admin, "보기 전용 사용자:"}
 	label := map[string]string{"pending": "🙋 승인 대기", "approved": "승인됨", "denied": "거절됨", "blocked": "차단됨"}

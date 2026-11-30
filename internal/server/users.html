@@ -4,22 +4,23 @@
 <style>
 :root{color-scheme:light dark}
 body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.55 system-ui,sans-serif;background:Canvas;color:CanvasText}
-h1{font-size:20px}input[type=email],button{font:inherit;padding:6px 10px}
+h1{font-size:20px}h2{font-size:16px;margin:16px 0 4px}#ae{width:min(100%,280px);box-sizing:border-box}input[type=text],button{font:inherit;padding:6px 10px}
 article{border:1px solid #8886;border-radius:8px;padding:12px;margin:12px 0}
 .id{font-weight:600;overflow-wrap:anywhere}.meta{font-size:13px;opacity:.7}
 .rooms{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0}.act{display:flex;flex-wrap:wrap;gap:8px}
 #msg{min-height:1.5em}
 </style></head><body>
 <a id="back">← 대화방</a><h1>웹 사용자</h1>
-<p>어드민: <b id="admin"></b></p>
-<form id="af" hidden><input type="email" id="ae" placeholder="구글 이메일" aria-label="어드민 구글 이메일"> <button>어드민 이메일 저장</button></form>
-<p class="meta">일반 사용자는 보기 전용이고, 고른 방만 봅니다. 대화에는 파일 경로와 코드가 그대로 보입니다.</p>
+<h2>어드민</h2><div id="admins"></div>
+<form id="af" hidden><input type="text" id="ae" autocapitalize="none" spellcheck="false" placeholder="구글 이메일 또는 sso:사내아이디" aria-label="어드민 구글 이메일 또는 SSO 아이디"> <button>어드민 등록</button>
+<p class="meta">같은 계정으로 웹에 로그인하면 이 화면을 그대로 쓰는 어드민이 됩니다. 구글 이메일과 사내 SSO 아이디를 하나씩 등록할 수 있고, 이 PC 에서만 바꿀 수 있습니다.</p></form>
+<h2>일반 사용자</h2><p class="meta">일반 사용자는 보기 전용이고, 고른 방만 봅니다. 대화에는 파일 경로와 코드가 그대로 보입니다.</p>
 <p id="msg" role="status"></p><main id="list"></main>
 <script>
 const BASE = window.ATALK_BASE || "", $ = (s) => document.querySelector(s);
 $("#back").href = BASE + "/";
 const LABEL = { pending: "🙋 승인 대기", approved: "승인됨", denied: "거절됨", blocked: "차단됨" };
-let rooms = [];
+let rooms = [], last = null;
 async function call(method, u, body) {
   const r = await fetch(BASE + u, { method, headers: body ? { "content-type": "application/json" } : {}, body: body && JSON.stringify(body) });
   const j = await r.json();
@@ -31,7 +32,14 @@ async function run(text, fn) {
   try { draw(await fn()); $("#msg").textContent = text; } catch (e) { $("#msg").textContent = "실패: " + e.message; }
 }
 function draw(v) {
-  $("#admin").textContent = v.admin || "(없음 — 이 PC 에서만 정할 수 있음)";
+  last = v;
+  const admins = [[v.admin, "구글"], [v.admin_sso, v.admin_sso_ok ? "사내 SSO" : "사내 SSO — 지금 못 씀: SSO 가 꺼졌거나 등록할 때와 다른 서버 (다시 등록하세요)"]].filter(([id]) => id);
+  $("#admins").replaceChildren(...admins.map(([id, kind]) => {
+    const p = el("p"); p.append(el("span", "id", id), " ", el("span", "meta", kind), " ");
+    if (v.local) { const b = el("button", "", "해제"); b.type = "button"; b.onclick = () => confirm(id + " 을 어드민에서 뺄까요? 그 로그인은 바로 끊깁니다.") && run("어드민에서 뺐습니다: " + id, () => call("DELETE", "/admin/web/admin/" + encodeURIComponent(id))); p.append(b); }
+    return p;
+  }));
+  if (!admins.length) $("#admins").append(el("p", "meta", v.local ? "아직 없습니다. 아래에서 등록하세요." : "아직 없습니다. 이 PC 에서만 정할 수 있습니다."));
   $("#af").hidden = !v.local;
   const order = { pending: 0, approved: 1, blocked: 2, denied: 3 };
   $("#list").replaceChildren(...v.users.sort((a, b) => order[a.status] - order[b.status]).map((u) => {
@@ -53,7 +61,15 @@ function draw(v) {
   }));
   if (!v.users.length) $("#list").append(el("p", "meta", "사용자와 신청이 없습니다."));
 }
-$("#af").onsubmit = (e) => { e.preventDefault(); if (!$("#ae").value) return; run("어드민 이메일을 저장했습니다.", () => call("PUT", "/admin/web/admin", { email: $("#ae").value })); };
+$("#af").onsubmit = (e) => {
+  e.preventDefault();
+  let id = $("#ae").value.trim().toLowerCase();
+  if (!id) return;
+  if (!id.includes("@") && !id.startsWith("sso:")) id = "sso:" + id;
+  const old = last && (id.startsWith("sso:") ? last.admin_sso : last.admin);
+  if (old && old !== id && !confirm("지금 어드민 " + old + " 을 " + id + " 로 바꿀까요?")) return;
+  run("어드민으로 등록했습니다: " + id, async () => { const v = await call("PUT", "/admin/web/admin", { email: id }); $("#ae").value = ""; return v; });
+};
 (async () => {
   try { rooms = (await call("GET", "/rooms")).rooms || []; draw(await call("GET", "/admin/web/users")); }
   catch (e) { $("#msg").textContent = "불러오지 못함: " + e.message; }
