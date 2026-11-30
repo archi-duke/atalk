@@ -4,7 +4,7 @@ package server
 // OIDC 가 아니라 사내 고유 흐름:
 //
 //	/auth/sso → <SSO>/Account/ADFSLogin?client=<base>/auth/sso/callback?state=…
-//	→ <base>/auth/sso/callback?state=…&auth=1&code=… → 서버가 <SSO>/Account/exchange?code= 로 sessionToken
+//	→ <base>/auth/sso/callback?state=…&auth=1&code=… (MobilAve 는 & 대신 ? : ?state=…?auth=1&code=…) → 서버가 <SSO>/Account/exchange?code= 로 sessionToken
 //	→ <SSO>/Account/introspect?token= 로 {loginid, active} → 허용 목록에 "sso:<loginid>" 가 있으면 로그인 쿠키.
 //
 // 클라이언트 등록·보안 비밀이 없는 계약이라, 로그인 위조(남의 code 를 심는 것)는 state 쿠키로 막고,
@@ -139,7 +139,10 @@ func (s *Server) ssoCallbackHandler(w http.ResponseWriter, r *http.Request) {
 	ck, err := r.Cookie(ssoCookie)
 	http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: webCookiePath(r), MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	q := r.URL.Query()
-	if err != nil || ck.Value == "" || subtle.ConstantTimeCompare([]byte(ck.Value), []byte(q.Get("state"))) != 1 {
+	// MobilAve 는 돌아올 주소에 이미 ? 가 있어도 "?auth=1&code=…" 를 붙여 "?state=X?auth=1&code=…" 로 온다.
+	// 우리가 만든 state(randToken)에는 ? 가 없으므로 그 앞까지가 state.
+	state, _, _ := strings.Cut(q.Get("state"), "?")
+	if err != nil || ck.Value == "" || subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) != 1 {
 		fail("로그인 요청이 만료됐거나 맞지 않습니다. 다시 시도하세요.")
 		return
 	}

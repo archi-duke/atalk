@@ -126,6 +126,27 @@ func TestSSOLogin(t *testing.T) {
 	if body := login(newClient(), "duke.kimm", "", "WRONG"); !strings.Contains(body, "맞지 않습니다") {
 		t.Fatalf("state 불일치: %.300s", body)
 	}
+	// MobilAve 는 돌아올 주소에 이미 ? 가 있어도 "?auth=1&code=…" 를 붙인다 → "?state=X?auth=1&code=…"
+	for _, sep := range []string{"?", "%3F"} {
+		for _, ok := range []bool{true, false} {
+			hcQ := newClient()
+			resp, _ := do(hcQ, base+"/auth/sso", "")
+			loc, _ := url.Parse(resp.Header.Get("Location"))
+			back, _ := url.Parse(loc.Query().Get("client"))
+			state := back.Query().Get("state")
+			if !ok {
+				state = "WRONG"
+			}
+			_, body := do(hcQ, base+ssoCallback+"?state="+state+sep+"auth=1&code=c-duke.kimm", "")
+			if strings.Contains(body, "location.replace") != ok || strings.Contains(body, "맞지 않습니다") == ok {
+				t.Fatalf("? 가 두 번인 콜백 (%s, 맞는 state %v): %.300s", sep, ok, body)
+			}
+		}
+	}
+	// 쿠키가 없으면 state 앞부분이 비어도 통과하지 않음
+	if _, body := do(newClient(), base+ssoCallback+"?state=?auth=1&code=c-duke.kimm", ""); !strings.Contains(body, "맞지 않습니다") {
+		t.Fatalf("쿠키 없는 콜백: %.300s", body)
+	}
 	hc2 := newClient()
 	if body := login(hc2, "batman", "", ""); !strings.Contains(body, "등록되지 않은 사용자") {
 		t.Fatalf("등록 안 된 아이디: %.300s", body)
