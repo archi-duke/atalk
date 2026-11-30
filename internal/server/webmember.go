@@ -32,9 +32,6 @@ var memberHTML = func() []byte {
 	).Replace(memberSrc))
 }()
 
-//go:embed users.html
-var usersHTML []byte
-
 // memberRoutes 는 보기 전용 사용자가 쓸 수 있는 전부.
 func (s *Server) memberRoutes(u *WebUser) http.Handler {
 	mux := http.NewServeMux()

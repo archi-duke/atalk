@@ -160,6 +160,12 @@
   .stabs button { border:0; background:none; padding:9px 10px; font-size:13px; color:var(--muted); cursor:pointer; border-bottom:2px solid transparent; white-space:nowrap; }
   .stabs button.on { color:var(--fg); border-bottom-color:var(--accent); font-weight:600; }
   .settings .body { min-height:300px; }
+  #usersDlg .uid { font-weight:600; overflow-wrap:anywhere; }
+  #usersDlg .uc { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:8px 0; font-size:13px; }
+  #usersDlg .urooms { display:flex; flex-wrap:wrap; gap:4px 16px; margin:8px 0; }
+  #usersDlg .uact { display:flex; flex-wrap:wrap; gap:6px; }
+  #usersDlg .urow { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:6px 0; font-size:13px; }
+  #usersDlg #uId { flex:1 1 200px; min-width:0; }
   .settings code { font:12px ui-monospace,Consolas,monospace; }
   .settings .seg label { display:inline-flex; align-items:center; gap:4px; margin-right:12px; }
   .integ .irow { display:flex; align-items:flex-start; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }
@@ -373,7 +379,7 @@
 <body>
 <div class="app" id="app">
   <aside>
-    <div class="side-head"><h1>ATalk</h1><span id="root"></span><button class="new" id="newBtn" title="새 대화방 만들기">+ 새 대화방</button><a class="icon" id="usersBtn" href="/users" title="웹 사용자" aria-label="웹 사용자" style="text-decoration:none">👤</a><button class="icon" id="setBtn" title="설정" aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+    <div class="side-head"><h1>ATalk</h1><span id="root"></span><button class="new" id="newBtn" title="새 대화방 만들기">+ 새 대화방</button><button class="icon" id="usersBtn" title="웹 사용자" aria-label="웹 사용자">👤</button><button class="icon" id="setBtn" title="설정" aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     <form class="newroom" id="newRoom" hidden>
       <label>제목<input id="nrTitle" maxlength="100" placeholder="예: API 리팩터링" required></label>
       <label>방 ID<input id="nrId" maxlength="64" placeholder="자동 (문자·숫자·-·_)"></label>
@@ -445,6 +451,20 @@
       <section><h3>참여 신청</h3><div id="reqList" class="integ"></div></section>
     </div>
     <footer><span class="msg" id="invMsg"></span><button class="btn2">닫기</button></footer>
+  </form>
+</dialog>
+<dialog class="settings" id="usersDlg" aria-labelledby="usersTitle">
+  <form id="usersForm">
+    <header><h2 id="usersTitle">웹 사용자</h2><button type="button" class="x" id="usersX" aria-label="닫기">×</button></header>
+    <div class="body">
+      <section><h3>어드민</h3><div id="uAdmins"></div>
+        <div id="uAdd" hidden>
+          <div class="f"><input type="text" id="uId" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="구글 이메일 또는 sso:사내아이디" aria-label="어드민 구글 이메일 또는 SSO 아이디"><button type="submit" class="btn2 primary">어드민 등록</button></div>
+          <p class="note">같은 계정으로 웹에 로그인하면 이 화면을 그대로 쓰는 어드민이 됩니다. 구글 이메일과 사내 SSO 아이디를 하나씩 등록할 수 있고, 이 PC 에서만 바꿀 수 있습니다.</p>
+        </div></section>
+      <section><h3>일반 사용자</h3><p class="note">보기 전용이고, 고른 방만 봅니다. 대화에는 파일 경로와 코드가 그대로 보입니다.</p><div id="uList"></div></section>
+    </div>
+    <footer><span class="msg" id="usersMsg" role="status"></span><button type="button" class="btn2" id="usersClose">닫기</button></footer>
   </form>
 </dialog>
 <dialog class="settings" id="settings" aria-labelledby="setTitle">
@@ -1651,6 +1671,65 @@ $("#compose").onsubmit = async (e) => {
 $("#view").onchange = (e) => { viewer = e.target.value; localSet("atalk.viewer", viewer); renderChat(false); };
 $("#showNotes").checked = showNotes;
 $("#showNotes").onchange = (e) => { showNotes = e.target.checked; localSet("atalk.notes", showNotes ? "1" : "0"); renderChat(false); };
+
+// ───────── 웹 사용자 (어드민·접속 신청) ─────────
+{
+  const ud = $("#usersDlg"), LABEL = { pending: "🙋 승인 대기", approved: "승인됨", denied: "거절됨", blocked: "차단됨" };
+  let last = null, list = [];
+  const el = (t, c, s) => { const e = document.createElement(t); if (c) e.className = c; if (s) e.textContent = s; return e; };
+  const button = (text, fn) => { const b = el("button", "btn2", text); b.type = "button"; b.onclick = fn; return b; };
+  const run = async (text, fn) => {
+    $("#usersMsg").textContent = "";
+    try { draw(await fn()); $("#usersMsg").textContent = text; loadSide(); } catch (e) { $("#usersMsg").textContent = "실패: " + e.message; }
+  };
+  const draw = (v) => {
+    last = v;
+    const admins = [[v.admin, "구글"], [v.admin_sso, v.admin_sso_ok ? "사내 SSO" : "사내 SSO — 지금 못 씀: SSO 가 꺼졌거나 등록할 때와 다른 서버 (다시 등록하세요)"]].filter(([id]) => id);
+    $("#uAdmins").replaceChildren(...admins.map(([id, kind]) => {
+      const p = el("div", "urow");
+      p.append(el("span", "uid", id), el("span", "note", kind));
+      if (v.local) p.append(button("해제", () => confirm(id + " 을 어드민에서 뺄까요? 그 로그인은 바로 끊깁니다.") && run("어드민에서 뺐습니다: " + id, () => send("DELETE", "/admin/web/admin/" + encodeURIComponent(id)))));
+      return p;
+    }));
+    if (!admins.length) $("#uAdmins").append(el("p", "note", v.local ? "아직 없습니다. 아래에서 등록하세요." : "아직 없습니다. 이 PC 에서만 정할 수 있습니다."));
+    $("#uAdd").hidden = !v.local;
+    const order = { pending: 0, approved: 1, blocked: 2, denied: 3 };
+    $("#uList").replaceChildren(...v.users.sort((a, b) => order[a.status] - order[b.status]).map((u) => {
+      const url = "/admin/web/users/" + encodeURIComponent(u.id), card = el("div", "uc"), act = el("div", "uact"), box = el("div", "urooms");
+      const times = [u.requested_at && "신청 " + new Date(u.requested_at).toLocaleString(), u.last_login && "마지막 로그인 " + new Date(u.last_login).toLocaleString()].filter(Boolean).join(" · ");
+      card.append(el("div", "uid", u.id), el("div", "note", LABEL[u.status] + (times ? " · " + times : "")));
+      for (const r of list) {
+        const l = el("label"), c = el("input"); c.type = "checkbox"; c.value = r.room_id; c.checked = u.rooms.includes(r.room_id);
+        l.append(c, " " + (r.title || r.room_id)); box.append(l);
+      }
+      const picked = () => [...box.querySelectorAll("input:checked")].map((c) => c.value);
+      act.append(button(u.status === "approved" ? "방 저장" : "고른 방으로 승인", () => run("저장했습니다: " + u.id, () => send("PUT", url, { status: "approved", rooms: picked() }))));
+      if (u.status === "pending") act.append(button("거절", () => run("거절했습니다: " + u.id, () => send("PUT", url, { status: "denied" }))));
+      if (u.status !== "blocked") act.append(button("차단", () => run("차단했습니다: " + u.id, () => send("PUT", url, { status: "blocked" }))));
+      act.append(button("삭제", () => confirm(u.id + " 을 삭제할까요?") && run("삭제했습니다: " + u.id, () => send("DELETE", url))));
+      card.append(box, act);
+      return card;
+    }));
+    if (!v.users.length) $("#uList").append(el("p", "note", "사용자와 신청이 없습니다."));
+  };
+  $("#usersBtn").onclick = async () => {
+    $("#usersMsg").textContent = ""; $("#uId").value = "";
+    try { list = (await send("GET", "/rooms")).rooms || []; draw(await send("GET", "/admin/web/users")); }
+    catch (e) { last = null; $("#uAdmins").replaceChildren(); $("#uList").replaceChildren(); $("#uAdd").hidden = true; $("#usersMsg").textContent = "불러오지 못함: " + e.message; }
+    if (!ud.open) ud.showModal();
+  };
+  $("#usersX").onclick = $("#usersClose").onclick = () => ud.close();
+  $("#usersForm").onsubmit = (e) => {
+    e.preventDefault();
+    let id = $("#uId").value.trim().toLowerCase();
+    if (!id || !last?.local) return;
+    if (!id.includes("@") && !id.startsWith("sso:")) id = "sso:" + id;
+    const old = id.startsWith("sso:") ? last.admin_sso : last.admin;
+    if (old && old !== id && !confirm("지금 어드민 " + old + " 을 " + id + " 로 바꿀까요?")) return;
+    run("어드민으로 등록했습니다: " + id, async () => { const v = await send("PUT", "/admin/web/admin", { email: id }); $("#uId").value = ""; return v; });
+  };
+  if (!DATA && location.hash === "#web-users") { history.replaceState(null, "", location.pathname); $("#usersBtn").click(); } // 예전 /users 주소
+}
 
 // ───────── 설정 ─────────
 const dlg = $("#settings");

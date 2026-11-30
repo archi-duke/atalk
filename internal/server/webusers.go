@@ -537,7 +537,7 @@ func (s *Server) webUserRoutes(h func(string, handler)) {
 		return view(r)
 	})
 	h("GET /users", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		s.page(w, r, usersHTML)
+		http.Redirect(w, r, webPrefix(r)+"/#web-users", http.StatusSeeOther) // 예전 주소: 대화방 화면의 웹 사용자 창으로
 		return skip{}, nil
 	})
 }
