@@ -94,7 +94,7 @@ func TestWebUsers(t *testing.T) {
 	admin := wt.browser()
 	wt.verify(admin, "boss@example.com", "s-boss")
 	wt.want(admin, "GET", "/agents", "", 200)
-	wt.want(admin, "GET", "/users", "", 200)
+	wt.want(admin, "GET", "/users", "", 303)
 	wt.want(admin, "PUT", "/admin/web/admin", `{"email":"evil@example.com"}`, 403)
 
 	// 같은 이메일이라도 다른 구글 계정(sub)이면 어드민이 아님
