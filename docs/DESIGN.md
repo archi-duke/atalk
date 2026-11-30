@@ -167,7 +167,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | POST | `/rooms/:r/invites/respond` | `{agent, accept}` |
 | POST | `/rooms/:r/requests` | `{agent, note?}` → `{room, joined}` (joined: 신청 대신 바로 들어감 — 내 away 자리 또는 이전 세션 자리) |
 | POST | `/rooms/:r/requests/respond` | `{agent, target, approve}` (방장) |
-| POST | `/rooms/:r/say` | 사람 메시지 `{agent, text}`. text 앞쪽 `@이름`(이름/id) 은 받는 대상. 대상에 통로 에이전트 자신이 있으면 그 에이전트도 받는다 |
+| POST | `/rooms/:r/say` | 사람 메시지 `{agent, text, to?, reply_to?}`. `to`(에이전트 id 목록, `[]` = 방 전체)가 있으면 text 는 본문 그대로. 없으면 text 앞쪽 `@이름`(이름/id, 멤버 이름 중 긴 것부터, 헷갈리면 `@"이름"`) 이 받는 대상. 대상에 통로 에이전트 자신이 있으면 그 에이전트도 받는다 |
 | GET / POST | `/rooms/:r/messages` | 읽기 `?after=&limit=` / 쓰기 `{agent, type?, to?, reply_to?, body}` |
 | GET / POST | `/rooms/:r/logs` | 처리 기록 읽기 `?agent=` / 쓰기 `{agent, seq, state, note?}` |
 | GET / PUT | `/config` | 이 PC 설정 `{user, away_grace_min, offline_ttl_hours, default_max_messages, trash_retention_days, auto_resume, auto_accept_invites}` |
