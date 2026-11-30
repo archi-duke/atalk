@@ -138,7 +138,7 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
         await client.tui.showToast({ body: { message: `ATalk: 이전 세션은 ${reg.previous_room} 방에 있었습니다. 들어가려면 "atalk request ${reg.previous_room}"`, variant: "info" } }).catch(() => {})
       // 처음 등록했고 이어받은 이름표도 없으면 기본 이름 (폴더명-세션ID끝자리). 나중에 바꾼 이름은 덮어쓰지 않는다.
       if (reg.created && !inherited && !process.env.ATALK_NAME) {
-        const name = `${directory.split(/[\\/]/).filter(Boolean).pop() ?? "opencode"}-${sid.slice(-5)}`
+        const name = `${directory.split(/[\\/]/).filter(Boolean).pop() ?? "opencode"}-${sid.slice(-5)}`.replace(/\s+/g, "-") // 자동 이름은 @이름 으로 부를 수 있게 공백 없이
         await apiAs(agentId(sid), "PATCH", `/agents/${enc(agentId(sid))}`, { name }).catch(() => {})
       }
     } catch {

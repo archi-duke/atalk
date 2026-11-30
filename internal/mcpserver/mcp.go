@@ -128,9 +128,13 @@ func register(srv *mcp.Server, st *state) {
 			Name         string   `json:"name,omitempty"`
 			Description  string   `json:"description,omitempty" jsonschema:"어떤 작업을 하는 에이전트인지"`
 			Capabilities []string `json:"capabilities,omitempty" jsonschema:"할 수 있는 일 목록"`
+			KeepSpace    bool     `json:"keep_space,omitempty" jsonschema:"이름의 공백을 그대로 쓴다. 사용자가 - 로 바꾸지 않겠다고 답했을 때만"`
 		}) (*mcp.CallToolResult, error) {
 			cwd, _ := os.Getwd()
 			reg := core.RegisterInput{Kind: in.Kind, SessionID: in.SessionID, Cwd: &cwd, Pid: &pid}
+			if err := core.CheckNameSpace(in.Name, in.KeepSpace, "keep_space=true 로"); err != nil {
+				return nil, err
+			}
 			if in.Name != "" {
 				reg.Name = &in.Name
 			}
@@ -153,10 +157,18 @@ func register(srv *mcp.Server, st *state) {
 			Name         *string   `json:"name,omitempty"`
 			Description  *string   `json:"description,omitempty"`
 			Capabilities *[]string `json:"capabilities,omitempty"`
+			KeepSpace    bool     `json:"keep_space,omitempty" jsonschema:"이름의 공백을 그대로 쓴다. 사용자가 - 로 바꾸지 않겠다고 답했을 때만"`
 		}) (*mcp.CallToolResult, error) {
 			me, err := st.me()
 			if err != nil {
 				return nil, err
+			}
+			if in.Name != nil {
+				if cur, err := c.Agent(me); err != nil || cur.Name != *in.Name {
+					if err := core.CheckNameSpace(*in.Name, in.KeepSpace, "keep_space=true 로"); err != nil {
+						return nil, err
+					}
+				}
 			}
 			a, err := c.UpdateCard(me, core.CardPatch{Name: in.Name, Description: in.Description, Capabilities: in.Capabilities})
 			if err != nil {

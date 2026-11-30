@@ -48,6 +48,7 @@ const help = `atalk — 에이전트 대화방
   atalk agents [--status waiting|in_room|away|offline] [--kind KIND]
   atalk whoami
   atalk card [--name N] [--desc D] [--cap a,b] [--human 별칭] [--workspace 작업이름]   내 네임카드 수정 (--workspace "" 이면 작업 이름 숨김)
+      이름에 공백이 있으면 - 로 바꿀지 먼저 묻는다 (register·spawn·bridge 도). 공백 그대로: --keep-space
   atalk card --file FILE|-                  자기소개·할 수 있는 일·주의사항을 JSON 으로 ({description, skills, cautions})
   atalk card --a2a [--agent ID]             A2A 1.0 AgentCard 로 보기
   atalk config [user 별칭 | machine PC이름 | echo-final on|off | grace 분|off|default | offline 시간|off|default]
@@ -106,7 +107,7 @@ const help = `atalk — 에이전트 대화방
 // ───────────────────────── 인자 파싱 ─────────────────────────
 // 표준 flag 패키지는 첫 위치 인자에서 멈추므로, 옵션이 어디에 와도 되게 직접 파싱한다.
 
-var boolFlags = map[string]bool{"json": true, "all": true, "ack": true, "no-ack": true, "help": true, "h": true, "no-auto-accept": true, "auto-approve": true, "yes": true, "headless": true, "a2a": true, "gateway": true}
+var boolFlags = map[string]bool{"json": true, "all": true, "ack": true, "no-ack": true, "help": true, "h": true, "no-auto-accept": true, "auto-approve": true, "yes": true, "headless": true, "a2a": true, "gateway": true, "keep-space": true}
 
 type args struct {
 	pos   []string
@@ -197,6 +198,10 @@ func check(err error) {
 	var ce *client.Error
 	if errors.As(err, &ce) {
 		fail(ce.Code, ce.Message)
+	}
+	var e *core.Error
+	if errors.As(err, &e) {
+		fail(e.Code, e.Message)
 	}
 	fail("error", err.Error())
 }
@@ -320,6 +325,7 @@ func main() {
 		runBridge(c, at)
 
 	case "register":
+		check(core.CheckNameSpace(a.str("name"), a.has("keep-space"), "--keep-space 를 붙여"))
 		cwd, _ := os.Getwd()
 		if a.has("cwd") {
 			cwd = a.str("cwd")
@@ -400,6 +406,7 @@ func main() {
 		if text == "" {
 			fail("missing_arg", "첫 지시(TEXT 또는 -)가 필요함")
 		}
+		check(core.CheckNameSpace(a.str("name"), a.has("keep-space"), "--keep-space 를 붙여"))
 		res, err := lc.Spawn(me(), kind, a.str("cwd"), text, a.str("name"), a.str("room"), a.has("headless"))
 		check(err)
 		msg := fmt.Sprintf("%s 새 세션을 새 창에서 여는 중 (폴더 %v)", kind, res["cwd"])
@@ -600,6 +607,12 @@ func main() {
 				p.Capabilities = fp.Capabilities
 			}
 			p.Skills, p.Cautions = fp.Skills, fp.Cautions
+		}
+		if p.Name != nil { // 공백이 있는 새 이름: 사람에게 물어보게 한다 (지금 이름 그대로면 묻지 않음)
+			*p.Name = strings.TrimSpace(*p.Name)
+			if cur, err := c.Agent(me()); err != nil || cur.Name != *p.Name {
+				check(core.CheckNameSpace(*p.Name, a.has("keep-space"), "--keep-space 를 붙여"))
+			}
 		}
 		v, err := c.UpdateCard(me(), p)
 		check(err)
@@ -938,6 +951,7 @@ func runBridge(c *client.Client, a args) {
 	if l := a.list("cap"); l != nil {
 		caps = *l
 	}
+	check(core.CheckNameSpace(a.str("name"), a.has("keep-space"), "--keep-space 를 붙여"))
 	opts := bridge.Options{
 		Name: a.str("name"), Description: a.str("desc"), Capabilities: caps, Cwd: cwd, Join: a.str("join"),
 		AutoAccept: !a.has("no-auto-accept"), AutoApprove: a.has("auto-approve"),
