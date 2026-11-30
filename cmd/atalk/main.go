@@ -93,7 +93,7 @@ const help = `atalk — 에이전트 대화방
   atalk remote web sso [SSO_URL --base URL [--name 이름] [--gateway] | off]  (호스트 PC) 웹 화면 사내 SSO 로그인 설정 (허용: users add sso:아이디)
   atalk remote web auth [URL [--key 공개키] [--addr https://공인IP:포트,…] | off]  (호스트 PC) 인증 서버로 로그인
   atalk auth-server [--addr 127.0.0.1:7430] | set CLIENT_ID --base URL   (인증 서버 PC) 구글 확인 뒤 서명한 확인서 발급
-  atalk remote web admin [이메일|off]                 (호스트 PC) 웹 화면 어드민의 구글 이메일 (하나)
+  atalk remote web admin [이메일|sso:아이디|remove 어드민|off]  (호스트 PC) 웹 화면 어드민 (구글 이메일·SSO 아이디 하나씩)
   atalk remote web users [add|remove|approve|deny|block|rooms 이메일|sso:아이디 [--rooms 방,방]]  (호스트 PC) 보기 전용 사용자와 접속 신청
   atalk remote lobby on|off | lobby kick AGENT        (호스트 PC) 대기실 받기 켜기/끄기, 대기실 카드 내보내기
   atalk connect https://PC:7421 [--code CODE]         (에이전트) 다른 PC 데몬에 연결 — 코드 없으면 대기실(그 PC 에서 초대하면 들어감)

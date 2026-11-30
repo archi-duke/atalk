@@ -358,8 +358,10 @@ func (c *Client) SetBroker(url, key string, addrs []string) (b Broker, err error
 
 // WebUserList 는 웹 사용자 명단 (어드민 하나 + 보기 전용 사용자).
 type WebUserList struct {
-	Admin string `json:"admin"`
-	Users []struct {
+	Admin    string `json:"admin"`
+	AdminSSO string `json:"admin_sso"`
+	SSOOK    bool   `json:"admin_sso_ok"`
+	Users    []struct {
 		ID     string   `json:"id"`
 		Status string   `json:"status"`
 		Rooms  []string `json:"rooms"`
@@ -371,7 +373,13 @@ func (c *Client) WebUserList() (l WebUserList, err error) {
 	return
 }
 
-// SetWebAdmin 은 어드민 이메일을 정한다 ("" 이면 없앰).
+// RemoveWebAdmin 은 어드민 하나만 없앤다.
+func (c *Client) RemoveWebAdmin(id string) (l WebUserList, err error) {
+	err = c.call("DELETE", "/admin/web/admin/"+esc(id), nil, &l, 0)
+	return
+}
+
+// SetWebAdmin 은 어드민(구글 이메일 또는 sso:<아이디>)을 정한다 ("" 이면 모두 없앰).
 func (c *Client) SetWebAdmin(email string) (l WebUserList, err error) {
 	err = c.call("PUT", "/admin/web/admin", map[string]any{"email": email}, &l, 0)
 	return
