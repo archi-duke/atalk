@@ -131,6 +131,9 @@ func TestWebUsers(t *testing.T) {
 	}
 	wt.want(member, "GET", "/view/rooms/open-room/messages", "", 200)
 	wt.want(member, "GET", "/view/rooms/secret-room/messages", "", 404)
+	if body := wt.want(member, "GET", "/", "", 200); strings.Contains(body, "ATALK_MD") || !strings.Contains(body, "function md(") || !strings.Contains(body, ".md table") {
+		t.Fatal("보기 전용 화면에 마크다운 변환이 들어가지 않음")
+	}
 	if body := wt.want(member, "GET", "/", "", 200); !strings.Contains(body, "ATalk 보기") {
 		t.Fatal("보기 전용 화면이어야 함")
 	}
