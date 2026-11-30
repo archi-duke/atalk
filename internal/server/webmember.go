@@ -14,7 +14,23 @@ import (
 )
 
 //go:embed member.html
-var memberHTML []byte
+var memberSrc string
+
+// memberHTML 은 로컬 화면의 마크다운 변환과 모양을 끼워 넣은 보기 전용 화면 (한 벌만 두려고).
+var memberHTML = func() []byte {
+	between := func(a, b string) string {
+		_, s, ok := strings.Cut(string(viewerHTML), a)
+		s, _, ok2 := strings.Cut(s, b)
+		if !ok || !ok2 {
+			panic("viewer.html: " + a + " 표시가 없음")
+		}
+		return s
+	}
+	return []byte(strings.NewReplacer(
+		"/*ATALK_MD_CSS*/", between("/*[md]*/", "/*[/md]*/"),
+		"/*ATALK_MD_JS*/", between("/*[mdjs]*/", "/*[/mdjs]*/"),
+	).Replace(memberSrc))
+}()
 
 //go:embed users.html
 var usersHTML []byte
@@ -44,16 +60,23 @@ func (s *Server) memberRoutes(u *WebUser) http.Handler {
 			return
 		}
 		names, _ := s.Core.Names()
+		name := func(id string) string {
+			if n := names[id]; n != "" {
+				return n
+			}
+			return id
+		}
 		out := []map[string]any{}
 		for _, m := range msgs {
-			from := names[m.From]
-			if from == "" {
-				from = m.From
+			from, to := name(m.From), []string{}
+			for _, id := range m.To {
+				to = append(to, name(id))
 			}
 			if m.Human != "" {
 				from = m.Human + "@" + from
 			}
-			out = append(out, map[string]any{"seq": m.Seq, "ts": m.TS, "from": from, "type": m.Type, "body": m.Body})
+			out = append(out, map[string]any{"seq": m.Seq, "ts": m.TS, "from": from, "type": m.Type, "body": m.Body,
+				"to": to, "reply_to": m.ReplyTo, "human": m.Human != "", "echo": m.Echo})
 		}
 		writeOK(w, map[string]any{"messages": out})
 	})

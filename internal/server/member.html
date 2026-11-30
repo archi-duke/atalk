@@ -2,31 +2,101 @@
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ATalk 보기</title><!--ATALK_DATA-->
 <style>
-:root{color-scheme:light dark}
-body{margin:0 auto;max-width:860px;padding:0 16px 48px;font:15px/1.55 system-ui,sans-serif;background:Canvas;color:CanvasText}
-header{position:sticky;top:0;background:Canvas;padding:12px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #8886}
-select,button{font:inherit;padding:6px 10px;max-width:100%}
-#who{flex:1;min-width:0;font-size:13px;opacity:.7;overflow:hidden;text-overflow:ellipsis}
-article{padding:12px 0;border-bottom:1px solid #8883}
-.h{font-size:13px;opacity:.7}.b{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+:root{color-scheme:light dark;--panel:#fff;--fg:#1c1d1f;--muted:#6f737a;--line:#e2e4e8;--chat:#dfe6ee;--bubble:#fff;--mine:#fbe18a;--mine-fg:#1c1d1f;--sys:#5f6b78;--sys-bg:rgba(30,40,55,.10);--task:#b45f06;--result:#18794e;--status:#4b5563;--accent:#2f6fde;--quote:rgba(0,0,0,.06)}
+@media (prefers-color-scheme:dark){:root{--panel:#1a1d21;--fg:#e9eaec;--muted:#9aa0a8;--line:#2b2f35;--chat:#171b20;--bubble:#262b31;--mine:#6e5a1c;--mine-fg:#fff6d6;--sys:#a3acb6;--sys-bg:rgba(255,255,255,.07);--task:#f0a04b;--result:#4cc38a;--status:#a3acb6;--accent:#7aa2ff;--quote:rgba(255,255,255,.07)}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;font:14px/1.5 system-ui,sans-serif;background:var(--chat);color:var(--fg)}
+header{background:var(--panel);padding:8px 12px;display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line)}
+#room{font:inherit;font-weight:700;padding:6px 8px;min-width:0;flex:0 1 auto;max-width:55%}
+#who{flex:1;min-width:0;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+header button{font:inherit;font-size:12px;padding:6px 10px;white-space:nowrap}
+#note{margin:0;padding:8px 12px;text-align:center;color:var(--muted)}
+#note:empty{display:none}
+#list{flex:1;overflow-y:auto;overflow-x:hidden;padding:4px 12px 20px}
+.day,.sys{text-align:center;margin:8px 0;overflow-wrap:anywhere}
+.day{margin:14px 0 10px}
+.day span,.sys span{display:inline-block;background:var(--sys-bg);color:var(--sys);font-size:12px;padding:3px 12px;border-radius:12px}
+.m{display:flex;gap:8px;margin-top:2px;align-items:flex-start}
+.m.first{margin-top:10px}
+.m.human{flex-direction:row-reverse}
+.ava{width:38px;height:38px;border-radius:14px;display:grid;place-items:center;color:#fff;font-weight:700;flex:none;visibility:hidden}
+.m.first .ava{visibility:visible}
+.m:not(.first) .ava{height:0}
+.m.human .ava{display:none}
+.col{display:flex;flex-direction:column;align-items:flex-start;max-width:min(80%,640px);min-width:0}
+.m.human .col{align-items:flex-end}
+.who{font-size:12px;margin:0 2px 4px}
+.m:not(.first) .who{display:none}
+.line{display:grid;grid-template-columns:minmax(0,auto) auto;align-items:end;gap:5px;max-width:100%;min-width:0}
+.m.human .line{grid-template-columns:auto minmax(0,auto)}
+.m.human .time{order:-1}
+.time{font-size:11px;color:var(--sys);white-space:nowrap}
+.bubble{background:var(--bubble);padding:8px 11px;border-radius:4px 14px 14px 14px;overflow-wrap:anywhere;min-width:0}
+.m.human .bubble{background:var(--mine);color:var(--mine-fg);border-radius:14px 4px 14px 14px}
+.m:not(.first) .bubble{border-radius:14px}
+.note .bubble{background:transparent;border:1px dashed #9aa0a8;color:var(--muted);font-size:12.5px}
+.chip{display:block;font-size:11px;font-weight:700;margin-bottom:2px}
+.chip.task{color:var(--task)}.chip.result{color:var(--result)}.chip.status{color:var(--status)}
+.q{display:block;font-size:12px;background:var(--quote);border-left:3px solid var(--muted);border-radius:4px;padding:3px 8px;margin-bottom:5px}
+.note .q,.note .chip{display:none}
+.bubble code{font:12.5px ui-monospace,Consolas,monospace;background:var(--quote);padding:0 4px;border-radius:4px}
+/*ATALK_MD_CSS*/
+.m.human .md a{color:inherit}
 </style></head><body>
 <header><select id="room" aria-label="대화방"></select><span id="who"></span><form method="post" id="out"><button>로그아웃</button></form></header>
-<p id="note"></p><main id="list"></main>
+<p id="note"></p><main id="list" tabindex="0" aria-label="대화"></main>
 <script>
 const BASE = window.ATALK_BASE || "", $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/*ATALK_MD_JS*/
+const TYPE = { task: "작업", result: "결과", status: "상태" };
+const TIME = new Intl.DateTimeFormat("ko-KR", { hour: "numeric", minute: "2-digit" });
+const DAY = new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "long" });
 $("#out").action = BASE + "/logout";
-let cur = "", last = 0, busy = false;
+let cur = "", last = 0, busy = false, prev = null, day = "", bySeq = new Map(), echoes = new Map(), answered = new Set();
+function reset() { last = 0; prev = null; day = ""; bySeq = new Map(); echoes = new Map(); answered = new Set(); $("#list").replaceChildren(); }
 async function get(u) {
   const r = await fetch(BASE + u);
   if (!r.ok && u === "/view/rooms") { location.href = BASE + "/login"; throw new Error("login"); }
   return r.json();
 }
-function add(m) {
-  const a = document.createElement("article"), h = document.createElement("div"), b = document.createElement("div");
-  h.className = "h"; b.className = "b";
-  h.textContent = "#" + m.seq + " " + m.from + " · " + m.type + " · " + new Date(m.ts).toLocaleString();
-  b.textContent = m.body;
-  a.append(h, b); $("#list").append(a);
+// 글은 모두 textContent 로 넣고, 본문만 먼저 전부 이스케이프하는 md() 를 거친다
+function el(cls, text, tag = "div") {
+  const e = document.createElement(tag);
+  e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const color = (s) => { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0; return "hsl(" + (h % 360) + " 45% 42%)"; };
+function add(m, box) {
+  const d = new Date(m.ts), dl = DAY.format(d), time = TIME.format(d);
+  if (dl !== day) { const e = el("day"); e.append(el("", dl, "span")); box.append(e); day = dl; prev = null; }
+  if (m.type === "system") { const e = el("sys"); e.append(el("", m.body, "span")); box.append(e); prev = null; return; }
+  const same = prev && prev.from === m.from && prev.time === time;
+  if (same) prev.el.textContent = ""; // 같은 사람이 같은 분에 이어 쓰면 시각은 마지막에만
+  const row = el("m" + (same ? "" : " first") + (m.human ? " human" : "")), ava = el("ava", [...m.from][0] || "?"), col = el("col"), line = el("line"), b = el("bubble"), t = el("time", time, "span");
+  row.title = "#" + m.seq;
+  ava.style.background = color(m.from);
+  const to = (m.to || []).join(", "), chip = [TYPE[m.type] || "", to && "→ " + to].filter(Boolean).join(" ");
+  if (chip) b.append(el("chip " + (TYPE[m.type] ? m.type : "status"), chip, "span"));
+  const src = m.reply_to && bySeq.get(m.reply_to);
+  if (src) b.append(el("q", src.from + ": " + src.body.replace(/\s+/g, " ").slice(0, 90), "span"));
+  const body = el("md");
+  body.innerHTML = md(m.body);
+  b.append(body);
+  line.append(b, t);
+  col.append(el("who", m.from), line);
+  row.append(ava, col);
+  box.append(row);
+  // 답(send)을 따로 보낸 메시지에 대한 CLI 기록은 작업 메모로 흐리게
+  if (m.reply_to && !m.human) {
+    const k = m.from + "|" + m.reply_to;
+    if (m.echo) { if (!echoes.has(k)) echoes.set(k, []); echoes.get(k).push(row); } else answered.add(k);
+    if (answered.has(k)) { for (const x of echoes.get(k) || []) x.classList.add("note"); echoes.delete(k); }
+  }
+  bySeq.set(m.seq, { from: m.from, body: m.body.slice(0, 400) });
+  prev = { from: m.from, time, el: t };
 }
 async function tick() {
   if (busy) return;
@@ -34,25 +104,28 @@ async function tick() {
   try {
     const v = await get("/view/rooms"), rooms = v.rooms || [];
     $("#who").textContent = (v.user || "") + " (보기 전용)";
-    const sel = $("#room");
-    if (JSON.stringify(rooms.map((r) => [r.id, r.title])) !== sel.dataset.k) {
-      sel.dataset.k = JSON.stringify(rooms.map((r) => [r.id, r.title]));
+    const sel = $("#room"), k = JSON.stringify(rooms.map((r) => [r.id, r.title]));
+    if (k !== sel.dataset.k) {
+      sel.dataset.k = k;
       sel.replaceChildren(...rooms.map((r) => new Option(r.title || r.id, r.id)));
       if (rooms.some((r) => r.id === cur)) sel.value = cur;
     }
     $("#note").textContent = rooms.length ? "" : "볼 수 있는 방이 없습니다. 어드민에게 문의하세요.";
-    if (sel.value !== cur) { cur = sel.value; last = 0; $("#list").replaceChildren(); }
-    const bottom = innerHeight + scrollY >= document.body.scrollHeight - 80;
+    if (sel.value !== cur) { cur = sel.value; reset(); }
+    const list = $("#list"), bottom = !last || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
     let added = false;
     for (const room = cur; room; ) {
       const ms = (await get("/view/rooms/" + encodeURIComponent(room) + "/messages?after=" + last)).messages || [];
-      if (cur !== room || !ms.length) break;
-      for (const m of ms) { add(m); last = m.seq; }
+      if (sel.value !== room || !ms.length) break;
+      const part = document.createDocumentFragment();
+      for (const m of ms) { add(m, part); last = m.seq; }
+      list.append(part);
       added = true;
     }
-    if (added && bottom) scrollTo(0, document.body.scrollHeight);
+    if (added && bottom) list.scrollTop = list.scrollHeight;
   } catch (e) { if (e.message !== "login") $("#note").textContent = "연결이 끊겼습니다. 다시 시도합니다."; }
   busy = false;
+  if ($("#room").value !== cur) tick(); // 읽는 동안 방을 바꿈
 }
 $("#room").onchange = tick;
 tick(); setInterval(tick, 4000);

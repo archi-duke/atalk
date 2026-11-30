@@ -259,6 +259,7 @@
   .bubble.note .note-t { display:block; font-size:10.5px; margin-bottom:2px; }
   .bubble code { font:12.5px ui-monospace,Consolas,monospace; background:var(--quote); padding:0 4px; border-radius:4px; }
   /* 마크다운 본문 */
+  /*[md]*/
   .md { white-space:normal; }
   .md > :first-child { margin-top:0; } .md > :last-child { margin-bottom:0; }
   .md p { margin:0 0 6px; }
@@ -275,6 +276,7 @@
   .md th, .md td { border:1px solid var(--line); padding:3px 8px; text-align:left; vertical-align:top; }
   .md th { background:var(--quote); font-weight:600; }
   .md a { color:var(--accent); }
+  /*[/md]*/
   .m.mine .md a { color:inherit; text-decoration:underline; }
   .chip { display:inline-block; font-size:11px; font-weight:700; margin-bottom:4px; }
   .chip.task { color:var(--task); } .chip.result { color:var(--result); } .chip.status { color:var(--status); }
@@ -587,6 +589,7 @@ function shortWhen(ts) {
   const d = new Date(ts), now = new Date();
   return dayKey(ts) === dayKey(now.toISOString()) ? hhmm(ts) : d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
 }
+/*[mdjs]*/ // 표시 사이는 보기 전용 화면(member.html)도 쓴다
 function clean(s) { return String(s ?? "").replace(/^﻿/, ""); }
 // 마크다운 렌더 (외부 라이브러리 없이). 원문은 먼저 전부 이스케이프하므로 메시지 안의 HTML 은 실행되지 않는다.
 // 지원: 제목, 굵게/기울임/취소선, `코드`, ```코드 블록```, 목록(- * + 1.), 인용(>), 표, 구분선, [링크](http…), 주소 자동 링크
@@ -657,6 +660,7 @@ function md(src) {
   flush();
   return out.join("");
 }
+/*[/mdjs]*/
 // 말풍선 본문: 마크다운으로 렌더
 // 마크다운 변환은 무거워(메시지 수백 개) 같은 글은 한 번만 — 화면은 이벤트마다 다시 그려진다
 const fmtCache = new Map();
