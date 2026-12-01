@@ -12,6 +12,8 @@ type AgentCard struct {
 	Capabilities []string `json:"capabilities"`
 	Cwd          *string  `json:"cwd"`
 	Pid          *int     `json:"pid"`
+	// PidStart 는 그 PID 의 프로세스가 시작된 시각의 표식 (ProcMark). 같은 번호를 다른 프로그램이 다시 쓰는지 구별한다
+	PidStart string `json:"pid_start,omitempty"`
 	Human        *string  `json:"human,omitempty"`         // 이 에이전트를 쓰는 사람의 별칭 (없으면 config.json 의 user)
 	RetiredBy    *string  `json:"retired_by,omitempty"`    // 다른 세션이 이 세션의 자리를 이어받았으면 그 세션 id (상태는 offline)
 	OfflineSince *string  `json:"offline_since,omitempty"` // 데몬이 처음 offline 으로 본 시각. 오래되면 카드 자동 삭제
@@ -282,6 +284,8 @@ type RegisterInput struct {
 	Capabilities *[]string `json:"capabilities,omitempty"`
 	Cwd          *string   `json:"cwd,omitempty"`
 	Pid          *int      `json:"pid,omitempty"`
+	// PidExact: 훅이 찾은 그 세션의 창 PID — 카드의 PID 가 살아 있어도 바꾼다 (이 PC 만)
+	PidExact bool `json:"pid_exact,omitempty"`
 	// Host 가 없으면 이 데몬의 PC 로 본다 (로컬 등록). 다른 PC 에서 등록할 때만 보낸다.
 	Host *Host `json:"host,omitempty"`
 	// Workspace 는 작업 이름. 없으면 데몬이 작업 폴더 이름으로 정한다.

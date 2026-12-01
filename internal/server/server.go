@@ -442,6 +442,16 @@ func (s *Server) routes() http.Handler {
 		}
 		return map[string]any{}, c.SetActivity(r.PathValue("id"), b.Busy)
 	})
+	// 카드 PID 를 지금 창의 것으로 (Claude Code 훅). 원격·참여자에게는 열지 않는다
+	h("POST /agents/{id}/pid", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct {
+			Pid int `json:"pid"`
+		}
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		return map[string]any{}, c.SetPid(r.PathValue("id"), b.Pid)
+	})
 	h("POST /agents/{id}/away", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
 			Reason string `json:"reason"`

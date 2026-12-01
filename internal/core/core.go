@@ -54,6 +54,7 @@ type Atalk struct {
 	Root      string
 	AwayGrace time.Duration
 	isAlive   func(int) bool
+	procMark  func(int) string
 	machineID string
 	busy      map[string]time.Time // 일하는 중인 에이전트 → 마지막 신호 시각 (메모리에만)
 	busyFrom  map[string]time.Time // 이번 작업을 시작한 시각 (화면의 "작업 중 0:42")
@@ -112,7 +113,9 @@ func New(opts Options) (*Atalk, error) {
 		c.machineID = newID()
 	}
 	if c.isAlive == nil {
-		c.isAlive = DefaultIsAlive
+		c.isAlive, c.procMark = DefaultIsAlive, ProcMark
+	} else {
+		c.procMark = func(int) string { return "" }
 	}
 	if c.now == nil {
 		c.now = time.Now
@@ -472,7 +475,7 @@ func (c *Atalk) statusOf(id string) string {
 	if card, ok := c.agents[id]; ok && card.RetiredBy != nil {
 		return "offline"
 	}
-	if card, ok := c.agents[id]; ok && card.Pid != nil && !c.isAlive(*card.Pid) {
+	if card, ok := c.agents[id]; ok && card.Pid != nil && !c.alive(card) {
 		return "offline"
 	}
 	if card, ok := c.agents[id]; ok && !c.isLocal(card) && !c.remoteAlive(id) { // 다른 PC: PID 대신 하트비트
@@ -502,7 +505,7 @@ func (c *Atalk) view(card *AgentCard) AgentView {
 	if v.Local {
 		h.Name = c.machineName()
 	} else {
-		v.Cwd, v.Pid = nil, nil
+		v.Cwd, v.Pid, v.PidStart = nil, nil, ""
 	}
 	v.Host = &h
 	if m, ok := c.memberships[card.ID]; ok {
@@ -642,8 +645,9 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 				card.Cwd = in.Cwd
 			}
 			// 살아 있는 PID 는 유지한다 (훅이 찾은 정확한 PID 를 MCP 등이 덮어쓰지 않게)
-			if in.Pid != nil && *in.Pid > 0 && (card.Pid == nil || !c.isAlive(*card.Pid) || (card.Shared && !in.Shared)) { // 창 PID 가 공유 서버 PID 보다 우선
-				card.Pid, card.Shared = in.Pid, in.Shared
+			if in.Pid != nil && *in.Pid > 0 && (card.Pid == nil || !c.alive(&card) || (in.PidExact && !in.Shared) || (card.Shared && !in.Shared)) { // 창 PID 가 공유 서버 PID 보다 우선
+				c.setPid(&card, *in.Pid)
+				card.Shared = in.Shared
 			}
 		} else {
 			card = AgentCard{
@@ -661,21 +665,23 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 				card.Capabilities = slices.Clone(*in.Capabilities)
 			}
 			if in.Pid != nil && *in.Pid > 0 {
-				card.Pid, card.Shared = in.Pid, in.Shared
+				c.setPid(&card, *in.Pid)
+				card.Shared = in.Shared
 			}
 		}
 		if card.Capabilities == nil {
 			card.Capabilities = []string{}
 		}
 		switch { // 창 없이 도는 세션(헤드리스)은 PID 없이. 창(프로세스)이 다시 등록하면 헤드리스가 아님
-		case in.Headless && !card.Headless && card.Pid != nil && c.isAlive(*card.Pid):
+		case in.Headless && !card.Headless && c.alive(&card):
 			// CLI 창이 떠 있음 ([보이기]로 연 창) → 헤드리스 턴이 등록해도 숨김으로 되돌리지 않는다 (메시지는 그 창으로)
 			in.Provisional = false
 		case in.Headless:
-			card.Headless, card.Pid, card.Shared = true, nil, false
+			card.Headless, card.Pid, card.PidStart, card.Shared = true, nil, "", false
 			in.Provisional = false
 		case in.Pid != nil && *in.Pid > 0 && card.Headless:
-			card.Headless, card.Pid, card.Shared = false, in.Pid, in.Shared
+			c.setPid(&card, *in.Pid)
+			card.Headless, card.Shared = false, in.Shared
 		case in.Window && card.Headless: // 다른 PC 의 창이 다시 등록 (PID 는 오지 않음)
 			card.Headless = false
 		}
@@ -862,7 +868,7 @@ func (c *Atalk) applyHost(card *AgentCard, in RegisterInput) error {
 			card.WorkspaceID = in.WorkspaceID
 		}
 		// 다른 PC 의 경로·PID 는 받지 않는다. PID 는 이 PC 에서 살아 있는지 확인할 수 없어 오프라인 판정을 망친다 (생존 확인은 서버 작업의 heartbeat 로)
-		card.Cwd, card.Pid = nil, nil
+		card.Cwd, card.Pid, card.PidStart = nil, nil, ""
 	} else {
 		card.Host = &Host{ID: c.machineID, OS: LocalOS()} // 이름은 볼 때 설정에서 읽는다
 		if card.Cwd != nil {
@@ -918,7 +924,7 @@ func (c *Atalk) inheritCard(card *AgentCard) (from, room string) {
 		}
 		samePid := card.Pid != nil && old.Pid != nil && *card.Pid == *old.Pid
 		m := c.memberships[id]
-		ended := old.OfflineSince != nil || (old.Pid != nil && !c.isAlive(*old.Pid)) || (m != nil && m.State == StateAway)
+		ended := old.OfflineSince != nil || (old.Pid != nil && !c.alive(old)) || (m != nil && m.State == StateAway)
 		if !samePid && !ended {
 			continue // 아직 살아 있는 다른 세션
 		}
@@ -1011,7 +1017,7 @@ func (c *Atalk) reclaimFromSuccessor(id, successor string) *Recovery {
 			return nil
 		}
 		if m, ok := c.memberships[cur]; ok {
-			idle := m.State == StateAway || (s.Pid != nil && c.isLocal(s) && !c.isAlive(*s.Pid))
+			idle := m.State == StateAway || (s.Pid != nil && c.isLocal(s) && !c.alive(s))
 			if !idle {
 				return nil
 			}
@@ -1089,11 +1095,11 @@ func (c *Atalk) predecessorIn(agent, r string) string {
 // 방에 있는 카드는 자동 이어받기(ResumePrevious, 같은 PID 허용)가 방 자리째 넘긴다.
 // opencode 는 프로세스 하나에 세션이 여럿일 수 있어서 하지 않는다.
 func (c *Atalk) retireSameProcess(card *AgentCard) {
-	if card.Kind != "claude-code" || card.Pid == nil || !c.isAlive(*card.Pid) {
+	if card.Kind != "claude-code" || !c.alive(card) {
 		return
 	}
 	for id, other := range c.agents {
-		if id == card.ID || other.Kind != card.Kind || other.Pid == nil || *other.Pid != *card.Pid || other.RetiredBy != nil {
+		if id == card.ID || other.Kind != card.Kind || other.Pid == nil || *other.Pid != *card.Pid || other.PidStart != "" && other.PidStart != card.PidStart || other.RetiredBy != nil {
 			continue
 		}
 		if _, inRoom := c.memberships[id]; inRoom {
@@ -2148,7 +2154,7 @@ func (c *Atalk) ResumePrevious(newID string) (rec *Recovery, from string, err er
 				continue
 			}
 			samePid := nu.Pid != nil && old.Pid != nil && *nu.Pid == *old.Pid
-			if m.State == StateAway || (old.Pid != nil && !c.isAlive(*old.Pid)) || samePid {
+			if m.State == StateAway || (old.Pid != nil && !c.alive(old)) || samePid {
 				cands = append(cands, cand{id, m.LastSeen})
 			}
 		}
@@ -2188,7 +2194,7 @@ func (c *Atalk) takeoverLocked(newID, oldID string) (rec *Recovery, err error) {
 		}
 		// 같은 프로세스의 이전 세션(Claude /clear, opencode 새 세션)은 살아 있어도 더는 쓰이지 않으므로 이어받을 수 있다
 		samePid := nu.Pid != nil && old.Pid != nil && *nu.Pid == *old.Pid
-		oldDead := m.State == StateAway || (old.Pid != nil && !c.isAlive(*old.Pid)) || samePid
+		oldDead := m.State == StateAway || (old.Pid != nil && !c.alive(old)) || samePid
 		if !oldDead {
 			return nil, conflict("still_alive", "%s 가 아직 살아 있음", oldID)
 		}
@@ -2295,7 +2301,7 @@ func (c *Atalk) Sweep() error {
 				c.leaveInternal(agent, "expire", "카드 없음")
 				continue
 			}
-			if m.State == StateInRoom && card.Pid != nil && !c.isAlive(*card.Pid) {
+			if m.State == StateInRoom && card.Pid != nil && !c.alive(card) {
 				c.markAway(agent, "process_exit")
 			} else if m.State == StateInRoom && !c.isLocal(card) && !c.remoteAlive(agent) {
 				c.markAway(agent, AwayHeartbeatLost)
@@ -3206,7 +3212,7 @@ func (c *Atalk) SetHeadless(id string, on bool) (v AgentView, err error) {
 		}
 		card.Headless = on
 		if on {
-			card.Pid, card.Shared = nil, false
+			card.Pid, card.PidStart, card.Shared = nil, "", false
 		}
 		card.UpdatedAt = c.ts()
 		c.saveCard(card)

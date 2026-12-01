@@ -24,6 +24,7 @@ import (
 	"atalk/internal/client"
 	"atalk/internal/core"
 	"atalk/internal/daemon"
+	"atalk/internal/paths"
 	"atalk/internal/procs"
 )
 
@@ -169,7 +170,7 @@ func (s *Server) runHeadless() {
 		if !slices.Contains(HeadlessKinds, v.Kind) || !v.Local || !v.Headless || v.Cwd == nil || !procs.SafeSession(v.SessionID) {
 			continue
 		}
-		if v.Pid != nil && core.DefaultIsAlive(*v.Pid) { // CLI 창이 떠 있으면 그 창이 받는다 (같은 세션이 두 곳에서 돌지 않게)
+		if v.Pid != nil && core.SameProc(*v.Pid, v.PidStart) { // CLI 창이 떠 있으면 그 창이 받는다 (같은 세션이 두 곳에서 돌지 않게)
 			continue
 		}
 		var c *client.Client
@@ -308,8 +309,14 @@ func (s *Server) setHeadless(r *http.Request) (any, error) {
 		if v.Busy {
 			return nil, &core.Error{Status: 409, Code: "busy", Message: "일하는 중 — 끝난 뒤에 바꾸세요"}
 		}
-		if v.Pid != nil && core.DefaultIsAlive(*v.Pid) {
-			_ = procs.CloseAgentWindow(*v.Pid)
+		var wins []claudeSession
+		if v.Kind == "claude-code" {
+			wins = sessionWindows(v, claudeSessions())
+		} else if v.Pid != nil && core.SameProc(*v.Pid, v.PidStart) {
+			wins = []claudeSession{{PID: *v.Pid}}
+		}
+		if err := closeWindows(wins); err != nil {
+			return nil, &core.Error{Status: 409, Code: "close_failed", Message: err.Error()}
 		}
 		killWaitHook(id)
 		if v.HeadlessMode == "" && v.Kind == "claude-code" { // CLI 에서 쓰던 권한 모드를 그대로 이어받는다 (에이전트 목록에서 바꿀 수 있음)
@@ -416,18 +423,19 @@ func (s *Server) openCLI(id, prompt string) error {
 
 // killWaitHook 은 창을 닫은 세션의 메시지 대기 훅을 끝낸다 (헤드리스로 바꾸면 그 대기는 쓸모가 없음).
 func killWaitHook(id string) {
-	f := filepath.Join(os.TempDir(), "atalk-wait-"+id+".gen")
-	b, err := os.ReadFile(f)
-	if err != nil {
-		return
-	}
-	str := strings.TrimSpace(string(b))
-	if pid, err := strconv.Atoi(str[strings.LastIndex(str, "-")+1:]); err == nil && pid > 0 && core.DefaultIsAlive(pid) {
-		if p, err := os.FindProcess(pid); err == nil {
-			_ = p.Kill()
+	for _, f := range paths.WaitMarks(id) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		str := strings.TrimSpace(string(b))
+		if pid, err := strconv.Atoi(str[strings.LastIndex(str, "-")+1:]); err == nil && pid > 0 && core.DefaultIsAlive(pid) {
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Kill()
+			}
 		}
 	}
-	_ = os.WriteFile(f, []byte("headless-0"), 0o644)
+	paths.WriteWaitMarks(id, "headless-0")
 }
 
 // headlessMode 는 설정의 헤드리스 권한 모드 ("" 이면 Claude Code 설정을 따름).

@@ -41,7 +41,13 @@ func (s *Server) wake(id string) (any, error) {
 	if v.Shared && v.Pid != nil && core.DefaultIsAlive(*v.Pid) {
 		return nil, &core.Error{Status: 409, Code: "shared_server", Message: "이 Codex 세션은 공유 백그라운드 서버에서 실행 중이라 창을 찾을 수 없음 — codex --no-daemon 으로 열면 됨"}
 	}
-	if v.Pid != nil && v.Status != "offline" && core.DefaultIsAlive(*v.Pid) { // 이미 떠 있음 → 창만 앞으로 (방에 있다가 꺼진 세션은 자리 비움이라 PID 로 확인)
+	if v.Kind == "claude-code" && !v.Headless { // 카드의 PID 가 예전 것이어도 그 세션의 창이 떠 있으면 새로 열지 않는다 (같은 세션이 두 개가 됨)
+		if wins := sessionWindows(v, claudeSessions()); len(wins) > 0 {
+			_ = c.SetPid(id, wins[0].PID)
+			return map[string]any{"launched": false}, focusPid(wins[0].PID)
+		}
+	}
+	if v.Pid != nil && v.Status != "offline" && (v.Kind != "claude-code" || (v.PidStart == "" && len(claudeSessions()) == 0)) && core.SameProc(*v.Pid, v.PidStart) { // 이미 떠 있음 → 창만 앞으로 (방에 있다가 꺼진 세션은 자리 비움이라 PID 로 확인)
 		return map[string]any{"launched": false}, focusPid(*v.Pid)
 	}
 	if v.Cwd == nil || *v.Cwd == "" {
@@ -65,7 +71,7 @@ func (s *Server) wake(id string) (any, error) {
 	// Windows 가 앞으로 못 오게 막을 때가 있어 한 번 더 올린다.
 	go func() {
 		for deadline := time.Now().Add(wakeWait); time.Now().Before(deadline); time.Sleep(time.Second) {
-			if a, err := c.GetAgent(id); err == nil && a.Pid != nil && *a.Pid != before && a.Status != "offline" {
+			if a, err := c.GetAgent(id); err == nil && a.Pid != nil && (*a.Pid != before || a.PidStart != v.PidStart) && a.Status != "offline" {
 				time.Sleep(500 * time.Millisecond)
 				_ = focusPid(*a.Pid)
 				return

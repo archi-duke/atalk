@@ -13,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 	"atalk/internal/client"
 	"atalk/internal/core"
+	"atalk/internal/paths"
 	"atalk/internal/procs"
 )
 
@@ -49,26 +51,22 @@ func (r *claudeReviver) freshInvites(c *client.Client, id string) (out []core.Pe
 
 // waitHookAlive 는 이 세션의 메시지 대기 훅(atalk hook claude-code wait)이 살아 있는지. 대기 훅이 쓰는 표식 파일의 PID 로 본다.
 func waitHookAlive(id string) bool {
-	b, err := os.ReadFile(filepath.Join(os.TempDir(), "atalk-wait-"+id+".gen"))
-	if err != nil {
-		return false
+	for _, f := range paths.WaitMarks(id) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		s := strings.TrimSpace(string(b))
+		if pid, err := strconv.Atoi(s[strings.LastIndex(s, "-")+1:]); err == nil && pid > 0 && core.DefaultIsAlive(pid) {
+			return true
+		}
 	}
-	s := strings.TrimSpace(string(b))
-	pid, err := strconv.Atoi(s[strings.LastIndex(s, "-")+1:])
-	return err == nil && pid > 0 && core.DefaultIsAlive(pid)
+	return false
 }
 
 // claudeTranscript 는 Claude Code 세션의 대화 기록 파일 (~/.claude/projects/*/<세션>.jsonl). 못 찾으면 "".
 func claudeTranscript(sessionID string) string {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		dir = filepath.Join(home, ".claude")
-	}
-	m, _ := filepath.Glob(filepath.Join(dir, "projects", "*", sessionID+".jsonl"))
+	m, _ := filepath.Glob(filepath.Join(claudeDir(), "projects", "*", sessionID+".jsonl"))
 	if len(m) == 0 {
 		return ""
 	}
@@ -120,12 +118,27 @@ func (s *Server) reviveClaude() {
 	if err != nil {
 		return
 	}
+	all := claudeSessions()
 	for _, v := range list {
-		if !v.Local || v.Pid == nil || v.Status == "offline" || v.Cwd == nil || !procs.SafeSession(v.SessionID) {
+		if !v.Local || v.Headless || v.RetiredBy != nil {
 			continue
 		}
-		if waitHookAlive(v.ID) || !core.DefaultIsAlive(*v.Pid) {
-			continue // 대기 중이면 대기 훅이 깨운다. 창이 꺼졌으면 웹의 깨우기로
+		wins := sessionWindows(v, all)
+		if len(wins) == 0 {
+			continue // 이 세션의 창이 없음 (꺼졌으면 웹의 깨우기로)
+		}
+		if !slices.ContainsFunc(wins, func(w claudeSession) bool { return v.Pid != nil && w.PID == *v.Pid && v.PidStart == core.ProcMark(w.PID) }) {
+			if s.Core.SetPid(v.ID, wins[0].PID) == nil { // 카드의 PID 가 예전 것 → 진짜 창의 것으로
+				if a, err := s.Core.GetAgent(v.ID); err == nil {
+					v = a
+				}
+			}
+		}
+		if v.Status == "offline" || v.Cwd == nil || !procs.SafeSession(v.SessionID) {
+			continue
+		}
+		if waitHookAlive(v.ID) {
+			continue // 대기 중이면 대기 훅이 깨운다
 		}
 		var c *client.Client
 		if rc := client.LoadConn(v.ID); rc != nil { // 다른 PC 데몬에 연결됨 → 메시지·상태는 그쪽에
@@ -147,7 +160,7 @@ func (s *Server) reviveClaude() {
 		if noInvite {
 			continue // 방 밖: 초대가 와 있을 때만 (방장이 다시 초대했는데 대기 훅이 끊겨 수락하지 못하는 경우)
 		}
-		if ok, err := s.revive.check(c, v); err != nil {
+		if ok, err := s.revive.check(c, v, wins); err != nil {
 			log.Printf("claude 되살리기 실패 (%s): %v", v.ID, err)
 		} else if ok {
 			log.Printf("claude 되살리기: %s 를 새 창에서 이어서 엶 (메시지 대기가 끊겨 있었음)", v.ID)
@@ -155,7 +168,7 @@ func (s *Server) reviveClaude() {
 	}
 }
 
-func (r *claudeReviver) check(c *client.Client, v core.AgentView) (bool, error) {
+func (r *claudeReviver) check(c *client.Client, v core.AgentView, wins []claudeSession) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.last == nil {
@@ -202,8 +215,14 @@ func (r *claudeReviver) check(c *client.Client, v core.AgentView) (bool, error) 
 	if time.Since(at) < reviveQuiet {
 		return false, nil // 최근에 대화가 있었음 — 사람이 그 창을 쓰는 중일 수 있다
 	}
-	if n := procs.Name(*v.Pid); n != "" && !strings.Contains(strings.ToLower(n), "claude") && !strings.Contains(strings.ToLower(n), "node") {
-		return false, nil // PID 가 다른 프로그램에 다시 쓰였음
+	for _, w := range wins {
+		n := strings.ToLower(procs.Name(w.PID))
+		if n != "" && !strings.Contains(n, "claude") && !strings.Contains(n, "node") {
+			return false, nil // Claude 가 아님
+		}
+		if w.Status == "busy" || (w.Entrypoint != "" && w.Entrypoint != "cli") {
+			return false, nil // 일하는 중이거나, 터미널 창이 아님 (데스크톱 앱 등은 닫지 않는다)
+		}
 	}
 	if st, err := os.Stat(*v.Cwd); err != nil || !st.IsDir() {
 		return false, nil
@@ -232,7 +251,9 @@ func (r *claudeReviver) check(c *client.Client, v core.AgentView) (bool, error) 
 	}
 	text = "[ATalk] 메시지 대기가 끊겨 있어 데몬이 이 세션을 다시 열었습니다.\n" + strings.TrimPrefix(text, "[ATalk] ")
 	r.last[v.ID] = time.Now()
-	_ = procs.CloseAgentWindow(*v.Pid) // 예전 창은 닫는다 (Claude 만 끄면 빈 셸 창이 남음)
+	if err := closeWindows(wins); err != nil { // 예전 창은 닫는다 (Claude 만 끄면 빈 셸 창이 남음)
+		return false, err
+	}
 	if err := procs.LaunchTerminal(*v.Cwd, []string{"claude", "--resume", v.SessionID, text}); err != nil {
 		return false, err
 	}

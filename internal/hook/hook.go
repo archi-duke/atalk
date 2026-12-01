@@ -145,6 +145,7 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		}
 	case "prompt":
 		echoPrompt(c, id, in)
+		refreshLocalPid(c, kind, in)
 		if healthy {
 			out = prompt(c, kind, in)
 		}
@@ -164,12 +165,12 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 
 func ptrBool(b bool) *bool { return &b }
 
-// refreshLocalPid: 다른 PC 데몬에 연결된 세션이면, 이 PC 데몬에 있는 카드의 PID 를 지금 창(프로세스)으로 고친다.
+// refreshLocalPid: Claude Code 세션이면 카드 PID 를 지금 창의 것으로 고친다 (원격에 연결했든 아니든). 다른 PC 데몬에 연결된 세션이면, 이 PC 데몬에 있는 카드의 PID 를 지금 창(프로세스)으로 고친다.
 // 원격 연결 세션은 훅이 원격 데몬에만 등록해서 이 PC 의 카드 PID 가 예전 것(되살리기 전 창)으로 남아 offline 이 되고,
 // 그러면 이 PC 데몬이 대신 보내는 하트비트(beatRemotes) 대상에서 빠진다. 대기 훅이 12시간 제한으로 끝나면
 // 하트비트가 끊겨 원격 데몬에서 자리 비움 → 자동 퇴장됐다. 이 PC 에 카드가 있을 때만 (새로 만들지 않음).
 func refreshLocalPid(c *client.Client, kind string, in Input) {
-	if !c.Remote() || Headless() {
+	if kind != "claude-code" && !c.Remote() || Headless() {
 		return
 	}
 	pid := procs.FindAgentPID()
@@ -180,11 +181,21 @@ func refreshLocalPid(c *client.Client, kind string, in Input) {
 	if lc.Health() != nil {
 		return
 	}
-	a, err := lc.Agent(core.MakeAgentID(kind, in.SessionID))
-	if err != nil || (a.Pid != nil && *a.Pid == pid && a.Status != "offline") {
+	id := core.MakeAgentID(kind, in.SessionID)
+	a, err := lc.Agent(id)
+	if err != nil {
 		return
 	}
-	reg := core.RegisterInput{Kind: kind, SessionID: in.SessionID, Pid: &pid}
+	if kind == "claude-code" && (a.Pid == nil || *a.Pid != pid || a.PidStart != core.ProcMark(pid)) {
+		_ = lc.SetPid(id, pid) // 예전 PID 가 남아 있으면(그 번호를 다른 프로그램이 쓰는 중이어도) 바로잡는다
+		if a, err = lc.Agent(id); err != nil {
+			return
+		}
+	}
+	if !c.Remote() || (a.Pid != nil && *a.Pid == pid && a.Status != "offline") {
+		return
+	}
+	reg := core.RegisterInput{Kind: kind, SessionID: in.SessionID, Pid: &pid, PidExact: kind == "claude-code"}
 	if in.Cwd != "" {
 		reg.Cwd = &in.Cwd
 	}
@@ -253,7 +264,7 @@ func sessionStart(c *client.Client, kind string, in Input) any {
 	// (켜자마자 /resume 으로 이전 세션을 열면 이 임시 카드는 정리되고 이전 세션이 그 방으로 돌아간다)
 	reg := core.RegisterInput{Kind: kind, SessionID: in.SessionID, Cwd: &cwd, Name: envPtr("ATALK_NAME"), Description: envPtr("ATALK_DESCRIPTION"), Provisional: true}
 	if pid := procs.FindAgentPID(); pid > 0 {
-		reg.Pid = &pid
+		reg.Pid, reg.PidExact = &pid, kind == "claude-code"
 		reg.Shared = kind == "codex" && procs.IsCodexServer(pid)
 		reg.Ancestors = procs.Ancestors(pid) // 다른 에이전트가 이 세션을 실행했으면 그 에이전트를 띄운 쪽으로
 	}
