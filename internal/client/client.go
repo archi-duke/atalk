@@ -142,6 +142,11 @@ func (c *Client) Export(room string) ([]byte, error) {
 	return b, nil
 }
 
+// SetPid 는 이 PC 카드의 PID 를 바로잡는다 (이 PC 데몬에만).
+func (c *Client) SetPid(id string, pid int) error {
+	return c.call("POST", "/agents/"+esc(id)+"/pid", map[string]any{"pid": pid}, nil, 0)
+}
+
 // ResumePrevious 는 같은 폴더의 이전 세션이 있던 방 자리를 이어받는다. 없으면 code no_previous 오류.
 func (c *Client) ResumePrevious(id string) (*core.Recovery, string, error) {
 	var out struct {

@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"atalk/internal/core"
 	"atalk/internal/daemon"
 	"atalk/internal/install"
+	"atalk/internal/paths"
 )
 
 // Wait 는 깨울 일이 생기면 2, 아니면 0 을 돌려준다 (프로세스 종료 코드).
@@ -48,9 +48,8 @@ func Wait(kind string, stdin io.Reader, stderr io.Writer, maxWait time.Duration)
 	startRoom, known := "", false // 시작할 때 있던 방 (복구는 SessionStart 안내가 맡으므로, 그 뒤 새로 들어간 방만 알린다)
 	baseline := false             // 시작할 때 이미 있던 메시지·초대·신청은 Stop 훅이 처리하므로 그 뒤 새로 온 것만 깨운다
 	// 대기는 Claude 가 응답을 마칠 때마다(Stop) 새로 걸린다. 한 세션에 하나만 살아 있게, 새 대기가 시작되면 이전 대기는 끝난다.
-	genFile := filepath.Join(os.TempDir(), "atalk-wait-"+id+".gen")
 	gen := strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.Itoa(os.Getpid())
-	_ = os.WriteFile(genFile, []byte(gen), 0o644)
+	genFile := paths.WriteWaitMarks(id, gen)
 	var c *client.Client
 	connKey := ""
 	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
