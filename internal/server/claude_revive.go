@@ -2,13 +2,12 @@ package server
 
 // Claude 되살리기 (에이전트 쪽 PC): Claude Code 는 메시지 대기 훅(asyncRewake)이 살아 있을 때만 밖에서 깨울 수 있다.
 // 대기 훅이 끝난 세션(🔕 — 12시간 제한이 지났거나 Esc 로 중단함)에 나에게 온 메시지가 오면,
-// 데몬이 그 창을 닫고(Claude 와 그 셸) 새 터미널 창에서 같은 세션을 이어서 연다 (claude --resume <세션> "<메시지 알림>").
+// 데몬이 그 창을 닫고(Claude 와 그 셸) 새 터미널 창에서 같은 세션을 이어서 연다 (claude --resume <세션> "<고정된 안내>").
 // 쉬는 동안에는 아무것도 하지 않으므로 토큰을 쓰지 않는다. 사람이 그 창을 쓰는 중이면 안 되므로
 // 대기 훅 프로세스가 정말 없고, 마지막 대화(transcript 의 마지막 주고받음)가 reviveQuiet 전일 때만 한다.
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -30,8 +29,13 @@ const (
 	reviveMsgAge   = 30 * time.Second // 메시지가 이만큼 기다렸는데도 전달되지 않았을 때 (대기 훅이 막 다시 걸리는 중일 수 있음)
 	reviveInvAge   = 5 * time.Second  // 초대는 더 빨리 (사람이 초대하고 기다리는 중)
 	reviveCooldown = 10 * time.Minute // 한 세션을 연달아 되살리지 않게
-	reviveMaxText  = 8000             // 명령줄로 넘기는 알림 최대 길이
 )
+
+// revivePrompt 는 다시 연 세션의 첫 입력. 메시지 내용을 명령줄에 싣지 않는다: Windows PowerShell 은 인자 안의 큰따옴표를 지워
+// 글이 여러 인자로 쪼개지고(-- 로 시작하는 조각은 claude 옵션이 됨), npm 의 .cmd 를 거치면 둘째 줄부터 사라진다.
+// 내용은 에이전트가 atalk unread 로 읽는다. 읽지 않고 턴을 끝내도 Stop 훅이 메시지·초대를 전달한다.
+// 그래서 이 글에는 따옴표·줄바꿈·셸 특수 문자를 쓰지 않는다 (TestRevivePrompt).
+const revivePrompt = "[ATalk] 메시지 대기가 끊겨 있어 데몬이 이 세션을 다시 열었습니다. 새 메시지나 초대가 있으니 atalk unread 로 확인하고 atalk 스킬의 알림 처리 규칙대로 처리하세요."
 
 type claudeReviver struct {
 	mu      sync.Mutex
@@ -227,38 +231,12 @@ func (r *claudeReviver) check(c *client.Client, v core.AgentView, wins []claudeS
 	if st, err := os.Stat(*v.Cwd); err != nil || !st.IsDir() {
 		return false, nil
 	}
-	room := ""
-	if v.Room != nil {
-		room = *v.Room
-	}
-	if u.Room != nil {
-		room = *u.Room
-	}
-	var text string
-	if len(forMe) > 0 && room != "" {
-		text = c.Notice(room, forMe, nil, false)
-	}
-	for _, i := range invites {
-		how := "사용자에게 알리고, 사용자가 원하면"
-		if strings.HasSuffix(i.By, "(사람)") {
-			how = "내 사용자가 화면에서 보낸 초대이므로 바로"
-		}
-		text += fmt.Sprintf("\n[ATalk 초대] %s %q (보낸 이 %s) — %s `atalk accept %s`", i.Room, i.Title, i.By, how, i.Room)
-	}
-	text = strings.TrimSpace(text)
-	if rs := []rune(text); len(rs) > reviveMaxText {
-		text = string(rs[:reviveMaxText]) + "\n… (길어서 줄임: atalk unread 로 전체를 보세요)"
-	}
-	text = "[ATalk] 메시지 대기가 끊겨 있어 데몬이 이 세션을 다시 열었습니다.\n" + strings.TrimPrefix(text, "[ATalk] ")
 	r.last[v.ID] = time.Now()
 	if err := closeWindows(wins); err != nil { // 예전 창은 닫는다 (Claude 만 끄면 빈 셸 창이 남음)
 		return false, err
 	}
-	if err := procs.LaunchTerminal(*v.Cwd, []string{"claude", "--resume", v.SessionID, text}); err != nil {
+	if err := procs.LaunchTerminal(*v.Cwd, []string{"claude", "--resume", v.SessionID, revivePrompt}); err != nil {
 		return false, err
-	}
-	if len(forMe) > 0 && room != "" {
-		_ = c.Delivered(v.ID, room, client.ForMeSeqs(forMe))
 	}
 	for _, i := range invites {
 		r.invited[v.ID+"\n"+i.Room+"\n"+i.At] = true
