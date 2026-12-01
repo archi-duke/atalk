@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -61,5 +62,12 @@ func TestTurnEnded(t *testing.T) {
 	}
 	if ok, at := turnEnded(func() string { w(`{"type":"assistant","timestamp":"2026-11-26T00:41:17.083Z","message":{"content":[{"type":"text","text":"끝"}]}}`, `{"type":"system","subtype":"away_summary","timestamp":"2026-11-26T00:44:19Z"}`); return p }()); !ok || at.Format("15:04:05") != "00:41:17" {
 		t.Fatalf("마지막 대화 시각: %v %v", ok, at)
+	}
+}
+
+// 명령줄로 넘기는 글에는 PowerShell·cmd 가 해석하는 글자가 없어야 한다
+func TestRevivePrompt(t *testing.T) {
+	if strings.ContainsAny(revivePrompt, "\"'`\r\n%!^&|<>$;\\") || len(revivePrompt) == 0 || strings.HasPrefix(revivePrompt, "-") {
+		t.Fatal(revivePrompt)
 	}
 }
