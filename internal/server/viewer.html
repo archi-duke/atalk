@@ -113,6 +113,7 @@
   .agent-detail div { display:flex; gap:8px; padding:2px 0; min-width:0; }
   .agent-detail b { flex:none; width:64px; color:var(--muted); font-weight:500; }
   .agent-detail span { min-width:0; overflow-wrap:anywhere; }
+  .agent-detail .hl-mode { max-width:100%; }
   .agent-detail ul { margin:0; padding-left:16px; }
   .agent-detail li { margin:1px 0; }
   .agent-detail li i { font-style:normal; color:var(--muted); }
@@ -133,8 +134,32 @@
   .side-head .icon { border:1px solid var(--line); background:var(--panel); border-radius:8px; width:28px; height:26px; display:grid; place-items:center; cursor:pointer; color:var(--muted); flex:none; padding:0; }
   .side-head .icon:hover { color:var(--fg); }
   dialog.settings { border:1px solid var(--line); border-radius:14px; padding:0; width:min(560px, calc(100vw - 32px)); max-height:calc(100vh - 48px); background:var(--panel); color:var(--fg); box-shadow:0 20px 60px rgba(0,0,0,.25); }
+  /* A2A 카드 보기 */
+  dialog.card-dlg { width:min(680px, calc(100vw - 32px)); }
+  .settings header .hb { display:flex; align-items:center; gap:8px; }
+  #cardJson[aria-pressed=true] { background:var(--sel); font-weight:600; }
+  .cd-top { display:flex; gap:12px; align-items:center; padding:12px 0 4px; }
+  .cd-top .ava { width:48px; height:48px; border-radius:14px; flex:none; display:grid; place-items:center; color:#fff; font-weight:700; font-size:20px; }
+  .cd-top .nm { font-size:17px; font-weight:700; }
+  .cd-top .sub2 { color:var(--muted); font-size:12px; margin-top:2px; }
+  .cd-desc { margin:8px 0 0; font-size:13px; line-height:1.55; white-space:pre-wrap; }
+  .cd-kv { display:grid; grid-template-columns:96px minmax(0,1fr); gap:5px 10px; font-size:12.5px; }
+  .cd-kv > b { color:var(--muted); font-weight:500; }
+  .cd-kv > span { min-width:0; overflow-wrap:anywhere; }
+  .cd-kv code, .cd-json { font:12px ui-monospace,Consolas,monospace; }
+  .cd-kv button { border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:6px; padding:0 6px; font-size:11px; cursor:pointer; margin-left:6px; }
+  .cd-skill { border:1px solid var(--line); border-radius:10px; padding:8px 10px; margin:6px 0; background:var(--bg); }
+  .cd-skill .sn { font-weight:600; font-size:13px; }
+  .cd-skill .sd { font-size:12.5px; margin-top:2px; }
+  .cd-chips { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
+  .cd-chips span { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:9px; padding:0 7px; background:var(--panel); }
+  .cd-ex { margin:6px 0 0; padding-left:16px; font-size:12px; color:var(--muted); }
+  .cd-caut { margin:0; padding:0; list-style:none; font-size:12.5px; }
+  .cd-caut li { padding:5px 8px; margin:4px 0; border-left:3px solid #e0a526; background:color-mix(in srgb, #e0a526 10%, transparent); border-radius:0 6px 6px 0; }
+  .cd-none { color:var(--muted); font-size:12px; }
+  .cd-json { white-space:pre-wrap; word-break:break-all; margin:12px 0; padding:10px 12px; background:var(--bg); border:1px solid var(--line); border-radius:8px; }
   dialog.settings::backdrop { background:rgba(15,20,30,.45); }
-  .settings form { display:flex; flex-direction:column; max-height:calc(100vh - 48px); }
+  .settings form { display:flex; flex-direction:column; max-height:calc(100vh - 50px); } /* 창 테두리 2px 만큼 빼야 바깥 스크롤바가 생기지 않음 */
   .settings header { display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--line); }
   .settings header h2 { margin:0; font-size:16px; }
   .settings .x { border:0; background:none; font-size:20px; line-height:1; cursor:pointer; color:var(--muted); }
@@ -452,6 +477,13 @@
       <section><h3>참여 신청</h3><div id="reqList" class="integ"></div></section>
     </div>
     <footer><span class="msg" id="invMsg"></span><button class="btn2">닫기</button></footer>
+  </form>
+</dialog>
+<dialog class="settings card-dlg" id="cardDlg" aria-labelledby="cardTitle">
+  <form method="dialog">
+    <header><h2 id="cardTitle">A2A 카드</h2><span class="hb"><button type="button" class="btn2" id="cardJson" aria-pressed="false">JSON 보기</button><button type="button" class="x" id="cardX" aria-label="닫기">×</button></span></header>
+    <div class="body" id="cardBody"></div>
+    <footer><span class="msg" id="cardMsg" role="status"></span><a class="btn2" id="cardRaw" target="_blank" rel="noopener">새 창에서 JSON</a><button type="button" class="btn2" id="cardClose">닫기</button></footer>
   </form>
 </dialog>
 <dialog class="settings" id="usersDlg" aria-labelledby="usersTitle">
@@ -927,6 +959,7 @@ function renderSide() {
       if (a) openIconEditor({ title: a.name + " 아이콘", current: a.avatar || "", name: a.name, color: KIND_COLOR[a.kind] || "#8a9099",
         save: (icon) => send("PATCH", "/agents/" + encodeURIComponent(a.id), { avatar: icon }) });
     }));
+    $("#list").querySelectorAll("[data-card]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openCard(b.dataset.card); }));
     $("#list").querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async (e) => {
       e.stopPropagation();
       try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "복사됨"; } catch { b.textContent = "복사 실패"; }
@@ -973,21 +1006,82 @@ function renderSide() {
   }).join("") || '<div class="empty">대화방 없음</div>';
   document.querySelectorAll(".row[data-r]").forEach((el) => (el.onclick = () => openRoom(el.dataset.r)));
 }
+// ───────── A2A 카드 보기 (모달) ─────────
+// 정리된 보기와 JSON 보기. 카드는 데몬이 만드는 agent-card.json 그대로 (원격 화면에서는 데몬이 가린 값은 없음)
+let cardState = null;
+async function openCard(id) {
+  const dlg = $("#cardDlg"), url = BASE + "/agents/" + encodeURIComponent(id) + "/agent-card.json";
+  cardState = { id, card: null, json: false };
+  $("#cardTitle").textContent = (agents[id]?.name || id) + " · A2A 카드";
+  $("#cardRaw").href = url; $("#cardMsg").textContent = "불러오는 중…"; $("#cardBody").innerHTML = "";
+  $("#cardJson").textContent = "JSON 보기"; $("#cardJson").setAttribute("aria-pressed", "false");
+  if (!dlg.open) dlg.showModal();
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(r.status === 404 ? "카드 없음 (에이전트가 지워졌을 수 있음)" : "HTTP " + r.status);
+    cardState.card = await r.json(); $("#cardMsg").textContent = ""; renderCard();
+  } catch (e) { $("#cardMsg").textContent = "카드를 불러오지 못했습니다: " + e.message; }
+}
+function renderCard() {
+  const c = cardState?.card; if (!c) return;
+  const body = $("#cardBody");
+  if (cardState.json) { // 긴 data: 아이콘은 줄여서 보여 줌 (새 창에서 JSON 은 원본 그대로)
+    const short = JSON.stringify(c, (k, v) => (typeof v === "string" && v.startsWith("data:") && v.length > 120 ? v.slice(0, 40) + "… (" + Math.round(v.length / 1024) + " KB)" : v), 2);
+    body.innerHTML = '<pre class="cd-json">' + esc(short) + '</pre><p class="note">아이콘 이미지(data:)는 줄여서 보여 줍니다. <button type="button" class="btn2" id="cardCopy">JSON 복사</button></p>';
+    $("#cardCopy").onclick = async (e) => { try { await navigator.clipboard.writeText(JSON.stringify(c, null, 2)); e.target.textContent = "복사됨"; } catch { e.target.textContent = "복사 실패"; } };
+    return;
+  }
+  const ext = (c.capabilities?.extensions || []).find((x) => x.params && "agent_id" in x.params)?.params || {};
+  const a = agents[cardState.id] || {};
+  const kv = (k, v) => (v ? "<b>" + k + "</b><span>" + v + "</span>" : "");
+  const sec = (title, inner) => "<section><h3>" + title + "</h3>" + inner + "</section>";
+  const when = c.version && !isNaN(Date.parse(c.version)) ? new Date(c.version).toLocaleString() : esc(c.version || "");
+  const id = ext.agent_id || cardState.id;
+  const ifc = (c.supportedInterfaces || []).map((i) => "<code>" + esc(i.url) + "</code> <span class=\"cd-none\">" + esc([i.protocolBinding, i.protocolVersion].filter(Boolean).join(" ")) + "</span>").join("<br>");
+  const icon = c.iconUrl ? '<div class="ava has-img"><img src="' + esc(c.iconUrl) + '" alt=""></div>' : '<div class="ava" style="background:' + (KIND_COLOR[ext.kind] || "#8a9099") + '">' + esc([...(c.name || "?")][0]) + "</div>";
+  const skills = c.skills || [], cautions = ext.cautions || [];
+  body.innerHTML =
+    '<div class="cd-top">' + icon + '<div><div class="nm">' + esc(c.name || "") + '</div><div class="sub2">' + esc([ext.kind, ext.workspace && "📁 " + ext.workspace, ext.room && "방 " + ext.room].filter(Boolean).join(" · ")) + "</div></div></div>" +
+    (c.description ? '<p class="cd-desc">' + esc(c.description) + "</p>" : '<p class="cd-desc cd-none">설명 없음</p>') +
+    sec("기본 정보", '<div class="cd-kv">' +
+      kv("ID", "<code>" + esc(id) + '</code><button type="button" data-cc="' + esc(id) + '">복사</button>') +
+      kv("PC", esc(ext.host || a.host?.name || "") + (a.local ? " (이 PC)" : "")) +
+      kv("종류", esc(ext.kind || "")) + kv("작업", esc(ext.workspace || "")) + kv("상태", esc(ext.status || "")) + kv("대화방", esc(ext.room || "")) +
+      kv("카드 갱신", when) + "</div>") +
+    sec("할 수 있는 일 (" + skills.length + ")", skills.length ? skills.map((k) => '<div class="cd-skill"><div class="sn">' + esc(k.name || k.id) + "</div>" +
+      (k.description ? '<div class="sd">' + esc(k.description) + "</div>" : "") +
+      ((k.tags || []).length ? '<div class="cd-chips">' + k.tags.map((t) => "<span>#" + esc(t) + "</span>").join("") + "</div>" : "") +
+      ((k.examples || []).length ? '<ul class="cd-ex">' + k.examples.map((x) => "<li>“" + esc(x) + "”</li>").join("") + "</ul>" : "") + "</div>").join("") : '<div class="cd-none">등록된 내용 없음</div>') +
+    sec("주의사항 (" + cautions.length + ")", cautions.length ? '<ul class="cd-caut">' + cautions.map((x) => "<li>⚠ " + esc(x) + "</li>").join("") + "</ul>" : '<div class="cd-none">없음</div>') +
+    sec("연결", '<div class="cd-kv">' + kv("주소", ifc) + kv("입력", esc((c.defaultInputModes || []).join(", "))) + kv("출력", esc((c.defaultOutputModes || []).join(", "))) +
+      kv("스트리밍", c.capabilities ? (c.capabilities.streaming ? "예" : "아니요") : "") + kv("푸시 알림", c.capabilities ? (c.capabilities.pushNotifications ? "예" : "아니요") : "") +
+      kv("제공", esc(c.provider?.organization || "")) + kv("문서", c.documentationUrl ? '<a href="' + esc(c.documentationUrl) + '" target="_blank" rel="noopener">' + esc(c.documentationUrl) + "</a>" : "") + "</div>");
+  body.querySelectorAll("[data-cc]").forEach((b) => (b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.cc); b.textContent = "복사됨"; } catch { b.textContent = "복사 실패"; } }));
+}
+(() => {
+  const dlg = $("#cardDlg");
+  $("#cardX").onclick = $("#cardClose").onclick = () => dlg.close();
+  $("#cardJson").onclick = () => {
+    if (!cardState) return;
+    cardState.json = !cardState.json;
+    $("#cardJson").textContent = cardState.json ? "정리된 보기" : "JSON 보기";
+    $("#cardJson").setAttribute("aria-pressed", String(cardState.json));
+    $("#cardBody").scrollTop = 0; renderCard();
+  };
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); }); // 바깥(배경) 누르면 닫기
+})();
+
 // 에이전트 상세: 전체 경로·PID 는 이 PC 의 에이전트만 (다른 PC 것은 데몬이 보내지도 않는다)
 
 function agentDetail(x) {
   const kv = (k, v) => (v ? "<div><b>" + k + "</b><span>" + v + "</span></div>" : "");
   const when = (t) => (t ? new Date(t).toLocaleString() : "");
   return '<div class="agent-detail">' +
-    kv("PC", esc(x.host?.name || "") + (x.local ? " (이 PC)" : "")) +
     kv("작업", x.workspace ? esc(x.workspace) : x.workspace === "" ? "(숨김)" : "") +
     kv("폴더", x.local && x.cwd ? "<code>" + esc(x.cwd) + '</code><button data-copy="' + esc(x.cwd) + '">복사</button>' : x.local ? "" : "(다른 PC — 표시 안 함)") +
-    kv("종류", esc(x.kind)) + kv("ID", "<code>" + esc(x.id) + "</code>") + kv("상위 에이전트", x.spawned_by ? esc(nameOf(x.spawned_by)) : "") +
+    kv("종류", esc(x.kind)) + kv("상위 에이전트", x.spawned_by ? esc(nameOf(x.spawned_by)) : "") +
     kv("사람", x.human ? esc(x.human) : "") + kv("능력", (x.capabilities || []).map(esc).join(", ")) +
-    kv("할 수 있는 일", (x.skills || []).length ? "<ul>" + x.skills.map((k) => "<li><b style=\"width:auto;color:var(--fg)\">" + esc(k.name) + "</b> <i>— " + esc(k.description) + "</i>" +
-      ((k.tags || []).length ? ' <span class="tags">#' + k.tags.map(esc).join(" #") + "</span>" : "") + "</li>").join("") + "</ul>" : "") +
-    kv("주의사항", (x.cautions || []).length ? "<ul>" + x.cautions.map((c) => "<li>⚠ " + esc(c) + "</li>").join("") + "</ul>" : "") +
-    (DATA ? "" : kv("A2A 카드", '<a href="' + BASE + '/agents/' + encodeURIComponent(x.id) + '/agent-card.json" target="_blank" rel="noopener">agent-card.json</a>')) +
+    (DATA ? "" : kv("A2A 카드", '<button data-card="' + esc(x.id) + '">A2A 카드 보기…</button>' + ((x.skills || []).length || (x.cautions || []).length ? ' <span class="tags">할 수 있는 일 ' + (x.skills || []).length + " · 주의사항 " + (x.cautions || []).length + "</span>" : ""))) +
     kv("등록", esc(when(x.registered_at))) + kv("PID", x.local && x.pid ? String(x.pid) : "") + headlessDetail(x) +
     (DATA ? "" : '<div><b>아이콘</b><span><button data-icon-agent="' + esc(x.id) + '">아이콘 변경…</button></span></div>') + "</div>";
 }
