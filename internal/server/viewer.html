@@ -854,9 +854,16 @@ document.addEventListener("mousemove", (e) => {
   const want = held && !focusModeDone;
   if (document.body.classList.contains("focus-mode") !== want) setFocusMode(want);
 });
-function senderLabel(m) {
+// 에이전트의 CLI 기록(echo): CLI 에 직접 입력한 말에 대한 응답이면 "CLI 응답", 그 밖(웹·방 메시지로 시작한 턴 등)은 "진행 안내"
+function echoTag(m, bySeq) {
+  const q = m.reply_to && bySeq ? bySeq[m.reply_to] : null;
+  return q && q.echo && q.human
+    ? '<span class="tag" title="CLI 에 직접 입력한 말에 대한 에이전트의 응답. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 응답</span>'
+    : '<span class="tag" title="에이전트가 일하면서 자기 CLI 화면에 쓴 글 (웹·방 메시지에 대한 진행 상황 등). 기록만 하고 다른 에이전트에게는 알리지 않음">진행 안내</span>';
+}
+function senderLabel(m, bySeq) {
   return m.human ? esc(m.human) + "@" + esc(nameOf(m.from)) + '<span class="tag">사람</span>' + (m.echo ? '<span class="tag" title="에이전트 창(CLI)에 직접 입력한 말. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 입력</span>' : "")
-    : esc(nameOf(m.from)) + (m.echo ? '<span class="tag" title="CLI 입력에 대한 에이전트의 응답. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 응답</span>' : "");
+    : esc(nameOf(m.from)) + (m.echo ? echoTag(m, bySeq) : "");
 }
 const isMine = (m) => (viewer === "human" ? !!m.human : m.from === viewer);
 
@@ -1318,7 +1325,7 @@ function renderChat(scroll) {
     const meta = '<div class="meta">' + wk + (unread ? '<span class="n">' + unread + "</span>" : "") + (lastInGroup ? "<span>" + hhmm(m.ts) + "</span>" : "") + rp + "</div>";
     push("m" + m.seq, '<div class="m' + (mine ? " mine" : "") + (first ? " first" : "") + '" id="s' + m.seq + '" title="#' + m.seq + '">' +
       (first ? avatar(m) : '<div class="ava blank"></div>') + '<div class="col">' +
-      (first && !mine ? '<div class="who" data-agent="' + esc(m.from) + '" title="' + FOCUS_HINT + '">' + senderLabel(m) + "</div>" : "") +
+      (first && !mine ? '<div class="who" data-agent="' + esc(m.from) + '" title="' + FOCUS_HINT + '">' + senderLabel(m, bySeq) + "</div>" : "") +
       '<div class="line"><div class="bubble' + (note ? " note" + (noteOpen.has(m.seq) ? " open long" : "") : "") + (note ? '" data-note="' + m.seq : "") + '">' + inner + "</div>" + meta + "</div>" +
       (lg ? '<div class="logs">' + lg + "</div>" : "") + "</div></div>");
   });
