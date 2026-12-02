@@ -1500,9 +1500,23 @@ func (c *Atalk) ListRooms(includeClosed bool) (out []RoomView, err error) {
 
 func (c *Atalk) Invite(owner, r, target string) (v RoomView, err error) {
 	err = c.guard(func() error {
-		room, err := c.requireRoom(r, true)
+		// 사람은 닫힌 방에도 초대할 수 있다: 방을 다시 열고(기록은 그대로) 처음 들어오는 에이전트가 방장이 된다
+		room, err := c.requireRoom(r, owner != "")
 		if err != nil {
 			return err
+		}
+		if owner == "" && room.ClosedAt != nil {
+			if _, err := c.requireAgent(target); err != nil {
+				return err
+			}
+			if m, ok := c.memberships[target]; ok && m.Room == r { // 닫힌 방에는 멤버가 없지만 혹시 남아 있으면
+				return conflict("already_member", "%s 는 이미 이 방 멤버", target)
+			}
+			room.ClosedAt = nil
+			c.saveRoom(room)
+			c.logMembership(MembershipEvent{TS: c.ts(), Agent: "-", Room: r, Event: "reopen", Detail: "사람이 " + target + " 초대"})
+			c.systemMessage(r, "대화방 다시 열림 ("+c.humanOf("")+" (사람)이 "+c.nameOf(target)+" 초대)", false)
+			c.emit(Event{Type: "room", Data: map[string]any{"room": r, "action": "reopen"}})
 		}
 		by := owner
 		if owner == "" { // 사람이 화면·터미널에서 초대 (방장이 없거나 있어도)
@@ -1579,6 +1593,8 @@ func (c *Atalk) RespondInvite(agent, r string, accept bool) (v RoomView, err err
 			c.joinInternal(agent, r, RoleMember, true)
 		} else if room.Owner != nil {
 			c.emit(Event{Type: "invite", To: []string{*room.Owner}, Data: map[string]any{"room": r, "agent": agent, "declined": true}})
+		} else if len(c.membersOf(r)) == 0 && !slices.ContainsFunc(room.Invites, func(i Invite) bool { return i.Status == "pending" }) {
+			c.fixOwner(room, "초대 거절") // 다시 연 방에 아무도 오지 않음 → 다시 닫는다 (사람이 만든 방은 그대로)
 		}
 		v = c.roomView(room)
 		return nil

@@ -1974,3 +1974,66 @@ func TestHoldNeedInput(t *testing.T) {
 		t.Fatal("일반 확인 요청은 활동으로 풀려야 함")
 	}
 }
+
+// 사람이 닫힌 방에 초대하면 방을 다시 연다 (기록은 그대로, 처음 들어온 에이전트가 방장)
+func TestHumanInviteReopensClosedRoom(t *testing.T) {
+	closed := func(c *Atalk, a string) {
+		ok(c.CreateRoom(a, "mf", "", 0))
+		ok(c.Say(a, "mf", "예전 대화"))
+		check(t, c.Leave(a, ""))
+		if ok(c.GetRoom("mf")).ClosedAt == nil {
+			t.Fatal("not closed")
+		}
+	}
+	t.Run("자동 입장", func(t *testing.T) {
+		c := newEnv(t).core()
+		a, b, _ := setup(t, c)
+		closed(c, a)
+		r := ok(c.Invite("", "mf", b))
+		if r.ClosedAt != nil || r.Owner == nil || *r.Owner != b || len(r.Members) != 1 {
+			t.Fatalf("%+v", r)
+		}
+		var bodies []string
+		for _, m := range ok(c.ReadMessages("mf", 0, 100)) {
+			bodies = append(bodies, m.Body)
+		}
+		j := strings.Join(bodies, "|")
+		if !strings.Contains(j, "예전 대화") || !strings.Contains(j, "대화방 다시 열림") || !strings.Contains(j, "B 입장 (방장)") {
+			t.Fatal(j)
+		}
+	})
+	t.Run("수락", func(t *testing.T) {
+		c := newEnv(t).core()
+		a, b, _ := setup(t, c)
+		noAutoAccept(c)
+		closed(c, a)
+		if r := ok(c.Invite("", "mf", b)); r.ClosedAt != nil || len(r.Members) != 0 {
+			t.Fatalf("%+v", r)
+		}
+		if r := ok(c.RespondInvite(b, "mf", true)); r.Owner == nil || *r.Owner != b {
+			t.Fatalf("%+v", r)
+		}
+	})
+	t.Run("거절하면 다시 닫힘", func(t *testing.T) {
+		c := newEnv(t).core()
+		a, b, _ := setup(t, c)
+		noAutoAccept(c)
+		closed(c, a)
+		ok(c.Invite("", "mf", b))
+		if r := ok(c.RespondInvite(b, "mf", false)); r.ClosedAt == nil {
+			t.Fatalf("거절 뒤에도 열려 있음 %+v", r)
+		}
+	})
+	t.Run("에이전트는 닫힌 방에 초대 못 함", func(t *testing.T) {
+		c := newEnv(t).core()
+		a, b, d := setup(t, c)
+		closed(c, a)
+		ok(c.CreateRoom(d, "other", "", 0))
+		_, err := c.Invite(d, "mf", b)
+		nok(t, err, "닫힌 대화방")
+		_, err = c.Invite("", "mf", "nobody")
+		if err == nil || ok(c.GetRoom("mf")).ClosedAt == nil {
+			t.Fatal("없는 에이전트 초대로 방이 열림")
+		}
+	})
+}
