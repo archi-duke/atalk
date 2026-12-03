@@ -322,9 +322,8 @@
   .logs .failed { color:var(--fail); }
   .flash { animation:flash 1.2s; }
   @keyframes flash { 0%,40% { box-shadow:0 0 0 3px var(--accent); } 100% { box-shadow:none; } }
-  /* 이 메시지를 처리 중인 에이전트: 말풍선 옆 작은 아이콘 + 테두리를 따라 도는 선 (작업이 끝나면 사라짐) */
-  .wk { display:inline-flex; gap:3px; margin-top:2px; }
-  .ava.mini, .m.mine .ava.mini { display:grid; width:18px; height:18px; border-radius:7px; font-size:10px; position:relative; } /* 내 말풍선은 아바타를 숨기지만 처리 중 아이콘은 보여야 함 */
+  /* 일하는 에이전트: 작업 중 줄의 작은 아이콘 + 테두리를 따라 도는 선 (작업이 끝나면 줄째 사라짐) */
+  .ava.mini { display:grid; width:18px; height:18px; border-radius:7px; font-size:10px; position:relative; flex:none; margin:0 2px; }
   .ava.mini::before { content:""; position:absolute; inset:-3px; border-radius:9px; padding:2px;
     background:conic-gradient(from var(--wk-a), transparent 0 65%, var(--task) 100%);
     -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude;
@@ -362,6 +361,9 @@
   .typing .dots i { width:4px; height:4px; border-radius:50%; background:var(--task); animation:pulse 1.2s ease-in-out infinite; }
   .typing .dots i:nth-child(2) { animation-delay:.2s; } .typing .dots i:nth-child(3) { animation-delay:.4s; }
   .typing .t.wait .dots i { background:#9aa0a8; }
+  .typing .nums { display:inline-flex; gap:4px; align-items:center; flex:none; }
+  .typing .jump { border:1px solid var(--line); background:var(--panel); color:var(--task); border-radius:8px; padding:0 6px; font-size:11px; font-weight:600; cursor:pointer; line-height:16px; }
+  .typing .jump:hover { border-color:var(--task); }
   .presence .p { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
   .presence .p b { font-weight:600; color:var(--fg); }
   .pd { width:7px; height:7px; border-radius:50%; flex:none; }
@@ -1279,7 +1281,6 @@ function renderChat(scroll) {
   const logs = {};
   for (const e of chat.logs || []) (logs[e.seq] ||= {})[e.agent] = e; // 에이전트별 마지막 상태
   const cursors = room.members.map((m) => [m.agent, m.cursor || 0]);
-  const busyNow = Object.fromEntries(room.members.map((m) => [m.agent, !!m.busy && m.state !== "away"]));
 
   // 목록을 항목(날짜 구분·시스템 줄·말풍선)별 HTML 로 만들어, 지난번과 달라진 항목만 바꿔 끼운다
   // (작업 중 표시·처리 기록 하나가 바뀔 때마다 메시지 수백 개를 통째로 다시 그리면 그동안 입력이 멈춘다)
@@ -1315,14 +1316,10 @@ function renderChat(scroll) {
 
     const lg = Object.values(logs[m.seq] || {}).map((e) =>
       '<span class="' + e.state + '">' + esc(nameOf(e.agent)) + " " + (STATE_KO[e.state] || e.state) + (e.state === "failed" && e.note ? " (" + esc(e.note) + ")" : "") + "</span>").join(" · ");
-    // 이 메시지를 지금 처리 중인 에이전트 (처리 기록이 받음·처리 중 + 세션이 실제로 일하는 중) → 도는 테두리 아이콘
-    const working = Object.values(logs[m.seq] || {}).filter((e) => (e.state === "received" || e.state === "working") && busyNow[e.agent]).map((e) => e.agent);
-    const wk = working.length ? '<span class="wk">' + working.map((id) =>
-      '<span class="ava mini' + imgCls(agents[id]?.avatar) + '" style="background:' + (KIND_COLOR[agents[id]?.kind] || "#8a9099") + '" title="' + esc(nameOf(id)) + ' 작업 중">' + icoInner(agents[id]?.avatar, nameOf(id)) + "</span>").join("") + "</span>" : "";
     // 답장하기: 그 말풍선을 쓴 에이전트에게만 (내가 쓴 말·닫힌 방·내보낸 화면 제외)
     const canReply = !DATA && !room.closed_at && !mine && room.members.some((x) => x.agent === m.from && x.state === "in_room");
     const rp = canReply ? '<button type="button" class="rp" data-reply="' + m.seq + '" title="이 말에 답장 (' + esc(nameOf(m.from)) + '에게만)">↩ 답장</button>' : "";
-    const meta = '<div class="meta">' + wk + (unread ? '<span class="n">' + unread + "</span>" : "") + (lastInGroup ? "<span>" + hhmm(m.ts) + "</span>" : "") + rp + "</div>";
+    const meta = '<div class="meta">' + (unread ? '<span class="n">' + unread + "</span>" : "") + (lastInGroup ? "<span>" + hhmm(m.ts) + "</span>" : "") + rp + "</div>";
     push("m" + m.seq, '<div class="m' + (mine ? " mine" : "") + (first ? " first" : "") + '" id="s' + m.seq + '" title="#' + m.seq + '">' +
       (first ? avatar(m) : '<div class="ava blank"></div>') + '<div class="col">' +
       (first && !mine ? '<div class="who" data-agent="' + esc(m.from) + '" title="' + FOCUS_HINT + '">' + senderLabel(m, bySeq) + "</div>" : "") +
@@ -1624,13 +1621,21 @@ function renderTyping() {
   const room = chat.room, msgs = chat.messages || [];
   const dots = '<span class="dots"><i></i><i></i><i></i></span>';
   const rows = [];
+  // 에이전트별로 처리 중인 메시지 (처리 기록의 마지막 상태가 받음·처리 중) — 예전에는 말풍선 옆 아이콘으로 보였다
+  const last = {};
+  for (const e of chat.logs || []) (last[e.agent] ||= {})[e.seq] = e.state;
+  const openOf = (id) => Object.entries(last[id] || {}).filter(([, st]) => st === "received" || st === "working").map(([seq]) => Number(seq)).sort((p, q) => p - q);
+  const ico = (id) => '<span class="ava mini' + imgCls(agents[id]?.avatar) + '" style="background:' + (KIND_COLOR[agents[id]?.kind] || "#8a9099") + '">' + icoInner(agents[id]?.avatar, nameOf(id)) + "</span>";
   for (const m of room.members) {
     if (m.state === "away") continue;
     const a = agents[m.agent];
     if (a?.busy && !a.needs_input) {
       if (a.doing && !doingAt[m.agent]) doingAt[m.agent] = Date.now();
       const since = Date.parse(a.busy_since || "") || 0;
-      rows.push('<div class="t" data-agent="' + esc(m.agent) + '"' + (since ? ' data-since="' + since + '"' : "") + ">" + dots + "<b>" + esc(m.name) + '</b><span class="el"></span>' +
+      const open = openOf(m.agent).filter((q) => msgs.some((x) => x.seq === q));
+      const nums = open.length ? '<span class="nums">' + open.slice(-3).map((q) => '<button type="button" class="jump" data-seq="' + q + '" title="#' + q + ' 처리 중 — 눌러서 그 메시지로">#' + q + "</button>").join("") +
+        (open.length > 3 ? '<span title="#' + open.join(", #") + '">외 ' + (open.length - 3) + "</span>" : "") + "</span>" : "";
+      rows.push('<div class="t" data-agent="' + esc(m.agent) + '"' + (since ? ' data-since="' + since + '"' : "") + ' title="' + esc(m.name) + ' 작업 중">' + ico(m.agent) + "<b>" + esc(m.name) + '</b><span class="el"></span>' + nums +
         (a.doing ? '<span class="what" title="' + esc(a.doing) + '">' + esc(a.doing) + "</span>" : "") + "</div>");
       continue;
     }
@@ -1646,6 +1651,12 @@ function renderTyping() {
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   tickTyping();
 }
+$("#typing").addEventListener("click", (e) => {
+  const b = e.target.closest(".jump");
+  if (!b) return;
+  const t = document.getElementById("s" + b.dataset.seq);
+  if (t) { t.scrollIntoView({ block: "center", behavior: "smooth" }); const bb = t.querySelector(".bubble"); bb.classList.remove("flash"); void bb.offsetWidth; bb.classList.add("flash"); }
+});
 function tickTyping() {
   const now = Date.now();
   for (const r of document.querySelectorAll("#typing .t[data-since]")) {
