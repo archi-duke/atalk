@@ -136,6 +136,8 @@
   dialog.settings { border:1px solid var(--line); border-radius:14px; padding:0; width:min(560px, calc(100vw - 32px)); max-height:calc(100vh - 48px); background:var(--panel); color:var(--fg); box-shadow:0 20px 60px rgba(0,0,0,.25); }
   /* A2A 카드 보기 */
   dialog.card-dlg { width:min(680px, calc(100vw - 32px)); }
+  #addDlg .f > span:first-child { min-width:80px; }
+  #addDlg .f > input[type=text], #addDlg .f > textarea { flex:1 1 220px; min-width:0; font:inherit; }
   .settings header .hb { display:flex; align-items:center; gap:8px; }
   #cardJson[aria-pressed=true] { background:var(--sel); font-weight:600; }
   .cd-top { display:flex; gap:12px; align-items:center; padding:12px 0 4px; }
@@ -433,6 +435,7 @@
           <button id="mDesc">목적(설명) 변경…</button>
           <button id="mIcon">아이콘 변경…</button>
           <button id="mInvite">에이전트 초대·신청…</button>
+          <button id="mAdd">새 에이전트 만들기…</button>
           <button id="mLimit">메시지 한도…</button>
           <a id="export">내보내기 (HTML 파일)</a>
           <button id="mDelete" class="danger">방 삭제…</button>
@@ -479,6 +482,22 @@
       <section><h3>참여 신청</h3><div id="reqList" class="integ"></div></section>
     </div>
     <footer><span class="msg" id="invMsg"></span><button class="btn2">닫기</button></footer>
+  </form>
+</dialog>
+<dialog class="settings" id="addDlg" aria-labelledby="addTitle">
+  <form id="addForm">
+    <header><h2 id="addTitle">새 에이전트 만들기</h2><button type="button" class="x" id="addX" aria-label="닫기">×</button></header>
+    <div class="body">
+      <section>
+        <label class="f"><span>종류</span><select id="addKind"><option value="claude-code">Claude Code</option><option value="codex">Codex</option><option value="opencode">opencode</option></select></label>
+        <label class="f"><span>이름</span><input type="text" id="addName" maxlength="32" placeholder="예: 리뷰어" required></label>
+        <label class="f"><span>첫 지시</span><textarea id="addPrompt" rows="3" placeholder="비워 두면 방에 들어와 인사하고 지시를 기다립니다"></textarea></label>
+        <label class="f"><span>작업 폴더</span><input type="text" id="addCwd" autocomplete="off" spellcheck="false" placeholder="비워 두면 방장의 작업 폴더"></label>
+        <label class="f"><span>화면</span><label><input type="checkbox" id="addShow"> 창으로 보이기</label></label>
+        <p class="note" id="addNote">기본은 창 없이(숨김) 실행합니다. 메시지가 오면 데몬이 한 턴씩 돌립니다. 이 PC(데몬이 도는 PC)에 만들어지고, 곧바로 이 방에 들어와 인사합니다.</p>
+      </section>
+    </div>
+    <footer><span class="msg" id="addMsg" role="status"></span><button type="button" class="btn2" id="addCancel">취소</button><button type="submit" class="btn2 primary" id="addGo">만들기</button></footer>
   </form>
 </dialog>
 <dialog class="settings card-dlg" id="cardDlg" aria-labelledby="cardTitle">
@@ -1539,6 +1558,36 @@ $("#mInvite").onclick = async () => {
   await renderInvite();
   $("#inviteDlg").showModal();
 };
+// 새 에이전트 만들기: 이 PC 에 새 세션을 띄워 이 방에 바로 넣는다 (기본은 창 없이). 띄운 쪽은 방장으로 기록 (spawn.go)
+function addKindSync() {
+  const oc = $("#addKind").value === "opencode"; // opencode 는 아직 창 없이 띄울 수 없음
+  if (oc !== $("#addShow").disabled) $("#addShow").checked = oc; // opencode 에서 다른 종류로 돌아오면 다시 기본(숨김)
+  $("#addShow").disabled = oc;
+  $("#addNote").textContent = oc ? "opencode 는 아직 창 없이 띄울 수 없어 창으로 엽니다. 이 PC(데몬이 도는 PC)에 만들어지고, 곧바로 이 방에 들어와 인사합니다."
+    : "기본은 창 없이(숨김) 실행합니다. 메시지가 오면 데몬이 한 턴씩 돌립니다. 이 PC(데몬이 도는 PC)에 만들어지고, 곧바로 이 방에 들어와 인사합니다.";
+}
+$("#addKind").onchange = addKindSync;
+$("#mAdd").onclick = () => {
+  $("#menu").hidden = true;
+  $("#addTitle").textContent = "새 에이전트 만들기 — " + (chat.room.title || chat.room.room_id);
+  $("#addName").value = ""; $("#addPrompt").value = ""; $("#addCwd").value = ""; $("#addShow").checked = false; $("#addMsg").textContent = ""; $("#addGo").disabled = false;
+  addKindSync();
+  $("#addDlg").showModal();
+  $("#addName").focus();
+};
+$("#addX").onclick = $("#addCancel").onclick = () => $("#addDlg").close();
+$("#addForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $("#addName").value.trim();
+  if (!name) { $("#addName").focus(); return; }
+  $("#addGo").disabled = true; $("#addMsg").textContent = "만드는 중…";
+  try {
+    await send("POST", "/spawn", { human: true, room: chat.room.room_id, kind: $("#addKind").value, name,
+      prompt: $("#addPrompt").value.trim(), cwd: $("#addCwd").value.trim(), headless: !$("#addShow").checked });
+    $("#addMsg").textContent = "만들었습니다. 곧 방에 들어와 인사합니다.";
+    setTimeout(() => $("#addDlg").open && $("#addDlg").close(), 1200);
+  } catch (err) { $("#addMsg").textContent = "만들지 못함: " + (err.message || err); $("#addGo").disabled = false; }
+};
 $("#mLimit").onclick = async () => {
   $("#menu").hidden = true;
   const r = chat.room, cur = r.policy?.max_messages || 1000;
@@ -1679,8 +1728,9 @@ function renderCompose(room) {
   form.hidden = bar.hidden = !!DATA || !!room.closed_at || !live.length;
   if (!DATA && !room.closed_at && !live.length) { // 아직 들어온(켜진) 에이전트가 없음
     bar.hidden = false;
-    bar.innerHTML = '<span>아직 방에 들어온 에이전트가 없습니다 — <a href="#" id="hintInvite">⋯ › 에이전트 초대</a></span>';
+    bar.innerHTML = '<span>아직 방에 들어온 에이전트가 없습니다 — <a href="#" id="hintInvite">⋯ › 에이전트 초대</a> 또는 <a href="#" id="hintAdd">새로 만들기</a></span>';
     $("#hintInvite").onclick = (e) => { e.preventDefault(); $("#mInvite").click(); };
+    $("#hintAdd").onclick = (e) => { e.preventDefault(); $("#mAdd").click(); };
     return;
   }
   if (form.hidden) return;

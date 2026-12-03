@@ -18,8 +18,42 @@ type SpawnInput struct {
 	Cwd    string `json:"cwd,omitempty"`    // 작업 폴더 (없으면 띄우는 에이전트의 폴더)
 	Prompt string `json:"prompt"`           // 첫 지시
 	Name   string `json:"name,omitempty"`   // 새 세션 이름 (없으면 기본)
-	Room   string `json:"room,omitempty"`
-	Headless bool `json:"headless,omitempty"` // 창 없이 (메시지마다 데몬이 한 턴씩) — 지금은 Claude Code 만   // 들어갈 방 (없으면 띄우는 에이전트의 방, "-" 이면 방에 넣지 않음)
+	Room   string `json:"room,omitempty"`   // 들어갈 방 (없으면 띄우는 에이전트의 방, "-" 이면 방에 넣지 않음)
+	Headless bool `json:"headless,omitempty"` // 창 없이 (메시지마다 데몬이 한 턴씩) — Claude Code·Codex
+	Human  bool   `json:"human,omitempty"`  // 사람이 웹 화면에서 만듦: by 가 없으면 방장(또는 이 PC 의 다른 에이전트)으로 기록, 첫 지시는 없어도 됨
+}
+
+// humanIntro 는 사람이 웹에서 만든 세션의 첫 지시 — 인사하고, 이후 지시는 방에서 받는다.
+func humanIntro(room string) string {
+	return fmt.Sprintf("[ATalk] 사용자가 웹 화면에서 이 세션을 만들어 ATalk 대화방 %s 에 넣었습니다. 먼저 `atalk send` 로 방에 인사하면서 자기소개(이름, 할 수 있는 일)를 한두 줄 올리세요. 이후 지시는 방 메시지로 오고, 결과는 지시한 쪽에 `atalk send - --type result --reply SEQ` 로 보고하세요.", room)
+}
+
+// spawner 는 사람이 웹에서 만들 때 띄운 쪽으로 기록할 에이전트: 이 PC 에 있는 방장, 아니면 이 PC 의 다른 멤버,
+// 그것도 없으면 이 PC 의 켜진 에이전트 (작업 폴더가 있어야 함).
+func (s *Server) spawner(room string) (core.AgentView, error) {
+	c := s.Core
+	usable := func(a core.AgentView) bool { return a.Local && a.Cwd != nil }
+	if r, err := c.GetRoom(room); err == nil {
+		if r.Owner != nil {
+			if a, err := c.GetAgent(*r.Owner); err == nil && usable(a) {
+				return a, nil
+			}
+		}
+		for _, m := range r.Members {
+			if a, err := c.GetAgent(m.Agent); err == nil && usable(a) {
+				return a, nil
+			}
+		}
+	} else {
+		return core.AgentView{}, err
+	}
+	all, _ := c.ListAgents("", "")
+	for _, a := range all {
+		if usable(a) && a.Status != "offline" {
+			return a, nil
+		}
+	}
+	return core.AgentView{}, &core.Error{Status: 409, Code: "no_spawner", Message: "이 PC 에 새 세션을 띄울 에이전트(작업 폴더)가 없음"}
 }
 
 // spawnIntro 는 새 세션의 첫 지시 앞에 붙는 안내 — 누가 띄웠고, 결과를 어디로 보고할지.
@@ -35,7 +69,16 @@ func spawnIntro(byName, by, room string) string {
 
 func (s *Server) spawn(in SpawnInput) (any, error) {
 	c := s.Core
-	by, err := c.GetAgent(in.By)
+	var by core.AgentView
+	var err error
+	if in.Human && in.By == "" {
+		if in.Room == "" || in.Room == "-" {
+			return nil, &core.Error{Status: 400, Code: "missing_room", Message: "들어갈 방(room)이 필요함"}
+		}
+		by, err = s.spawner(in.Room)
+	} else {
+		by, err = c.GetAgent(in.By)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +89,7 @@ func (s *Server) spawn(in SpawnInput) (any, error) {
 	case "claude", "":
 		in.Kind = "claude-code"
 	}
-	if strings.TrimSpace(in.Prompt) == "" {
+	if strings.TrimSpace(in.Prompt) == "" && !in.Human {
 		return nil, &core.Error{Status: 400, Code: "missing_prompt", Message: "첫 지시(prompt)가 필요함"}
 	}
 	cwd := in.Cwd
@@ -76,6 +119,12 @@ func (s *Server) spawn(in SpawnInput) (any, error) {
 		}
 	}
 	prompt := spawnIntro(by.Name, by.ID, introRoom) + in.Prompt
+	if in.Human {
+		prompt = humanIntro(introRoom)
+		if p := strings.TrimSpace(in.Prompt); p != "" {
+			prompt += "\n\n첫 지시:\n" + p
+		}
+	}
 	argv, err := procs.SpawnCommand(in.Kind, prompt)
 	if err != nil {
 		return nil, &core.Error{Status: 409, Code: "spawn_unsupported", Message: err.Error()}
