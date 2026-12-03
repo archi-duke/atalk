@@ -2037,3 +2037,42 @@ func TestHumanInviteReopensClosedRoom(t *testing.T) {
 		}
 	})
 }
+
+// 방별 세션: 다른 방에 있는 에이전트를 초대할 때 띄운 세션은 원래 에이전트·방을 기록하고 소개를 이어받는다.
+// 같은 에이전트·같은 방이면 CloneFor 로 그 세션을 찾는다.
+func TestCloneSpawn(t *testing.T) {
+	e := newEnv(t)
+	e.alive[401], e.alive[402] = true, true
+	c := e.core()
+	a, b, d := setup(t, c)
+	ok(c.UpdateCard(b, CardPatch{Description: ptr("리뷰 담당"), Cautions: &[]string{"머지 금지"}}))
+	ok(c.CreateRoom(a, "r1", "", 0))
+	ok(c.Invite(a, "r1", b))
+	ok(c.CreateRoom(d, "r2", "", 0))
+	tok := ok(c.NewCloneSpawn(b, "r2", "비·r2", "", b))
+	res := ok(c.Register(RegisterInput{Kind: "codex", SessionID: "cl", Pid: i(401), Spawn: tok}))
+	v := res.Agent
+	if v.CloneOf != b || v.CloneRoom != "r2" || v.SpawnedBy != b || v.Name != "비·r2" {
+		t.Fatalf("방별 세션 표식: %+v", v.AgentCard)
+	}
+	if v.Description != "리뷰 담당" || len(v.Cautions) != 1 {
+		t.Fatalf("소개 이어받기: %+v", v.AgentCard)
+	}
+	if v.Room == nil || *v.Room != "r2" {
+		t.Fatalf("r2 에 들어가야 함: %v", v.Room)
+	}
+	if bv := ok(c.GetAgent(b)); bv.Room == nil || *bv.Room != "r1" {
+		t.Fatal("원래 에이전트는 r1 에 그대로")
+	}
+	if cl, found := c.CloneFor(b, "r2"); !found || cl.ID != v.ID {
+		t.Fatalf("CloneFor: %v %v", found, cl.ID)
+	}
+	if _, found := c.CloneFor(b, "r1"); found {
+		t.Fatal("다른 방에는 없음")
+	}
+	// 보통 띄우기는 방별 세션이 아님
+	tok2 := ok(c.NewSpawn(a, "r1", "", "x"))
+	if r := ok(c.Register(RegisterInput{Kind: "codex", SessionID: "k2", Pid: i(402), Spawn: tok2})); r.Agent.CloneOf != "" {
+		t.Fatal("보통 띄우기")
+	}
+}

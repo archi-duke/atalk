@@ -530,6 +530,7 @@ func (c *Atalk) roomView(room *Room) RoomView {
 
 type pendingSpawn struct {
 	By, Room, Name string
+	CloneOf        string // 방별 세션이면 원래 에이전트 (CloneFor)
 	Prompt         string // 첫 지시 — 플러그인이 세션에 직접 보낼 때 (opencode)
 	At             time.Time
 }
@@ -539,6 +540,11 @@ const spawnTTL = 10 * time.Minute
 
 // NewSpawn 은 atalk spawn 이 새 창을 열기 전에 표식을 만든다. 새 세션이 이 표식으로 등록하면 by 가 띄운 것으로 기록되고 room 에 들어간다.
 func (c *Atalk) NewSpawn(by, room, name, prompt string) (token string, err error) {
+	return c.NewCloneSpawn(by, room, name, prompt, "")
+}
+
+// NewCloneSpawn 은 NewSpawn 과 같고, cloneOf 가 있으면 새 세션을 그 에이전트의 room 방별 세션으로 기록한다.
+func (c *Atalk) NewCloneSpawn(by, room, name, prompt, cloneOf string) (token string, err error) {
 	err = c.guard(func() error {
 		if _, err := c.requireAgent(by); err != nil {
 			return err
@@ -552,7 +558,49 @@ func (c *Atalk) NewSpawn(by, room, name, prompt string) (token string, err error
 			}
 		}
 		token = newSecret()[:24]
-		c.spawns[token] = pendingSpawn{By: by, Room: room, Name: name, Prompt: prompt, At: c.now()}
+		c.spawns[token] = pendingSpawn{By: by, Room: room, Name: name, Prompt: prompt, CloneOf: cloneOf, At: c.now()}
+		return nil
+	})
+	return
+}
+
+// markClone 은 방별 세션 표식이면 원래 에이전트와 방을 적고, 비어 있는 소개(설명·할 수 있는 일·주의사항·아이콘)를 원래 카드에서 가져온다.
+func (c *Atalk) markClone(cur *AgentCard, p pendingSpawn) {
+	if p.CloneOf == "" {
+		return
+	}
+	cur.CloneOf, cur.CloneRoom = p.CloneOf, p.Room
+	if o, ok := c.agents[p.CloneOf]; ok {
+		if cur.Description == "" {
+			cur.Description = o.Description
+		}
+		if len(cur.Capabilities) == 0 {
+			cur.Capabilities = slices.Clone(o.Capabilities)
+		}
+		if len(cur.Skills) == 0 {
+			cur.Skills = slices.Clone(o.Skills)
+		}
+		if len(cur.Cautions) == 0 {
+			cur.Cautions = slices.Clone(o.Cautions)
+		}
+		if cur.Avatar == "" {
+			cur.Avatar = o.Avatar
+		}
+	}
+}
+
+// CloneFor 는 origin 에이전트의 room 방별 세션 (가장 최근 것). 이어받혀 물러난 세션은 빼고.
+func (c *Atalk) CloneFor(origin, room string) (v AgentView, ok bool) {
+	_ = c.guard(func() error {
+		var best *AgentCard
+		for _, a := range c.agents {
+			if a.CloneOf == origin && a.CloneRoom == room && a.RetiredBy == nil && (best == nil || a.UpdatedAt > best.UpdatedAt) {
+				best = a
+			}
+		}
+		if best != nil {
+			v, ok = c.view(best), true
+		}
 		return nil
 	})
 	return
@@ -576,6 +624,7 @@ func (c *Atalk) ClaimSpawn(agent, token string) (v AgentView, prompt string, err
 		if p.Name != "" {
 			cur.Name = p.Name
 		}
+		c.markClone(cur, p)
 		cur.UpdatedAt = c.ts()
 		c.saveCard(cur)
 		c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "update"}})
@@ -728,6 +777,7 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 				if p.Name != "" {
 					cur.Name = p.Name
 				}
+				c.markClone(cur, p)
 			} else if c.isLocal(cur) {
 			find:
 				for _, pid := range in.Ancestors {
