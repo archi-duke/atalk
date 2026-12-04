@@ -1520,6 +1520,22 @@ func TestActivityBusy(t *testing.T) {
 	if ok(c.GetAgent(b)).Busy {
 		t.Fatal("15분 동안 신호가 없으면 대기로")
 	}
+	// 화면에도 알린다 (끝 신호를 놓친 화면이 작업 중으로 남지 않게)
+	ch := c.Subscribe()
+	c.SweepListening()
+	got := false
+	for len(ch) > 0 {
+		if ev := <-ch; ev.Type == "agent" {
+			if d, _ := ev.Data.(map[string]any); d["agent"] == b && d["action"] == "activity" && d["busy"] == false {
+				got = true
+			}
+		}
+	}
+	c.SweepListening()
+	if !got || len(ch) != 0 {
+		t.Fatalf("시간이 지나면 한 번만 쉬는 것으로 알려야 함 (got=%v, 더 %d)", got, len(ch))
+	}
+	c.Unsubscribe(ch)
 	check(t, c.SetActivity(b, true))
 	check(t, c.MarkAway(b, "exit"))
 	if ok(c.GetAgent(b)).Busy {
