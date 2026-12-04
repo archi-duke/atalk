@@ -35,6 +35,10 @@ type AgentCard struct {
 	Shared       bool     `json:"shared,omitempty"`
 	// SpawnedBy 는 이 세션을 띄운 에이전트 (atalk spawn, 또는 그 에이전트의 프로세스 아래에서 실행됨)
 	SpawnedBy string `json:"spawned_by,omitempty"`
+	// CloneOf·CloneRoom: 다른 방에 있는 에이전트를 이 방에 초대해서 새로 띄운 방별 세션 — 원래 에이전트와 그 방.
+	// 같은 에이전트를 같은 방에 다시 초대하면 이 세션이 들어온다 (세션 하나 = 방 하나를 지키면서 여러 방에 참여)
+	CloneOf   string `json:"clone_of,omitempty"`
+	CloneRoom string `json:"clone_room,omitempty"`
 	// Headless 는 창 없이 도는 세션: 메시지가 오면 데몬이 한 턴씩 실행한다 (claude -p --resume). 턴 사이에는 프로세스가 없어 PID 를 두지 않는다
 	Headless bool `json:"headless,omitempty"`
 	// HeadlessMode 는 헤드리스 턴의 권한 모드 (--permission-mode). 헤드리스로 바꿀 때 CLI 에서 쓰던 모드를 이어받고, 에이전트 목록에서 바꿀 수 있다.

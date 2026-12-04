@@ -20,6 +20,8 @@ type SpawnInput struct {
 	Name   string `json:"name,omitempty"`   // 새 세션 이름 (없으면 기본)
 	Room   string `json:"room,omitempty"`   // 들어갈 방 (없으면 띄우는 에이전트의 방, "-" 이면 방에 넣지 않음)
 	Headless bool `json:"headless,omitempty"` // 창 없이 (메시지마다 데몬이 한 턴씩) — Claude Code·Codex
+	cloneOf string // 방별 세션으로 띄울 때 원래 에이전트 (clone.go, API 로는 받지 않음)
+	prompt  string // 첫 지시 전체 (있으면 안내를 붙이지 않고 그대로)
 	Human  bool   `json:"human,omitempty"`  // 사람이 웹 화면에서 만듦: by 가 없으면 방장(또는 이 PC 의 다른 에이전트)으로 기록, 첫 지시는 없어도 됨
 }
 
@@ -89,7 +91,7 @@ func (s *Server) spawn(in SpawnInput) (any, error) {
 	case "claude", "":
 		in.Kind = "claude-code"
 	}
-	if strings.TrimSpace(in.Prompt) == "" && !in.Human {
+	if strings.TrimSpace(in.Prompt) == "" && !in.Human && in.prompt == "" {
 		return nil, &core.Error{Status: 400, Code: "missing_prompt", Message: "첫 지시(prompt)가 필요함"}
 	}
 	cwd := in.Cwd
@@ -113,13 +115,15 @@ func (s *Server) spawn(in SpawnInput) (any, error) {
 	}
 	introRoom := room
 	// 띄우는 에이전트가 다른 PC 의 데몬에 원격으로 연결돼 있으면, 새 세션도 시작할 때 그 데몬에 연결되어(훅) 띄운 에이전트의 방에 들어간다
-	if rc := client.LoadConn(by.ID); rc != nil && in.Room != "-" {
+	if rc := client.LoadConn(by.ID); rc != nil && in.Room != "-" && in.cloneOf == "" {
 		if a, err := s.relayClients.get(rc).Agent(by.ID); err == nil && a.Room != nil {
 			introRoom, room = *a.Room, ""
 		}
 	}
 	prompt := spawnIntro(by.Name, by.ID, introRoom) + in.Prompt
-	if in.Human {
+	if in.prompt != "" {
+		prompt = in.prompt
+	} else if in.Human {
 		prompt = humanIntro(introRoom)
 		if p := strings.TrimSpace(in.Prompt); p != "" {
 			prompt += "\n\n첫 지시:\n" + p
@@ -129,7 +133,7 @@ func (s *Server) spawn(in SpawnInput) (any, error) {
 	if err != nil {
 		return nil, &core.Error{Status: 409, Code: "spawn_unsupported", Message: err.Error()}
 	}
-	token, err := c.NewSpawn(by.ID, room, strings.TrimSpace(in.Name), prompt) // opencode 는 플러그인이 이 지시를 세션에 직접 보낸다
+	token, err := c.NewCloneSpawn(by.ID, room, strings.TrimSpace(in.Name), prompt, in.cloneOf) // opencode 는 플러그인이 이 지시를 세션에 직접 보낸다
 	if err != nil {
 		return nil, err
 	}

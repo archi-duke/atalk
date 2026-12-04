@@ -581,8 +581,8 @@ func (s *Server) routes() http.Handler {
 		if err := readBody(r, &b); err != nil {
 			return nil, err
 		}
-		room, err := c.Invite(b.Agent, r.PathValue("r"), b.Target)
-		return map[string]any{"room": room}, err
+		// 다른 방에 있는 이 PC 에이전트는 방별 세션을 새로 띄워 들인다 (clone.go)
+		return s.inviteOrClone(b.Agent, r.PathValue("r"), b.Target)
 	})
 	h("POST /rooms/{r}/invites/respond", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {

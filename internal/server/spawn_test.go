@@ -66,3 +66,67 @@ func TestHumanSpawn(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// 다른 방에 있는 에이전트 초대: 방별 세션이 있으면 그 세션이 들어오고, 없으면 새로 띄우는 길로 간다.
+func TestInviteOrClone(t *testing.T) {
+	s, err := New(Options{Root: t.TempDir(), MachineID: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := s.Core
+	cwd, gone := t.TempDir(), t.TempDir()+"/없음"
+	reg := func(sid, dir string) string {
+		r, err := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: sid, Cwd: &dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Agent.ID
+	}
+	o1, o2, b := reg("o1", cwd), reg("o2", cwd), reg("b", gone)
+	for _, x := range [][2]string{{o1, "r1"}, {o2, "r2"}} {
+		if _, err := c.CreateRoom(x[0], x[1], x[1], 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 방에 없는 에이전트: 보통 초대 (같은 PC 대기 중 → 바로 입장)
+	if _, err := s.inviteOrClone(o1, "r1", b); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.GetAgent(b); v.Room == nil || *v.Room != "r1" {
+		t.Fatal("보통 초대로 들어와야 함")
+	}
+	// 방장이 아니면 안 됨
+	if _, err := s.inviteOrClone(o2, "r1", o2); err == nil {
+		t.Fatal("방장이 아닌 초대")
+	}
+	// r1 에 있는 b 를 r2 에 초대 → 방별 세션을 새로 띄우는 길 (작업 폴더가 없어 여기서 멈춤)
+	if _, err := s.inviteOrClone(o2, "r2", b); err == nil || !strings.Contains(err.Error(), "작업 폴더") {
+		t.Fatalf("새로 띄우는 길이어야 함: %v", err)
+	}
+	if v, _ := c.GetAgent(b); v.Room == nil || *v.Room != "r1" {
+		t.Fatal("원래 세션은 r1 에 그대로")
+	}
+	// 전에 띄운 방별 세션이 있으면 그 세션이 들어온다
+	tok, err := c.NewCloneSpawn(b, "r2", "비·r2", "", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, err := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: "cl", Cwd: &cwd, Spawn: tok})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Leave(cl.Agent.ID, "시험"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.inviteOrClone(o2, "r2", b)
+	if err != nil || out["clone"] != cl.Agent.ID {
+		t.Fatalf("방별 세션 다시 쓰기: %v %v", out, err)
+	}
+	if v, _ := c.GetAgent(cl.Agent.ID); v.Room == nil || *v.Room != "r2" {
+		t.Fatal("방별 세션이 r2 에 들어와야 함")
+	}
+	if _, err := s.inviteOrClone(o2, "r2", b); err == nil {
+		t.Fatal("이미 멤버")
+	}
+}
