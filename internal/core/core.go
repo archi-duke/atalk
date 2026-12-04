@@ -2093,6 +2093,17 @@ func (c *Atalk) SweepListening() {
 				}
 			}
 		}
+		for id, t := range c.busy { // 끝 신호 없이 busyTimeout 이 지남 (Esc 중단·신호 유실) → 화면도 쉬는 것으로
+			if c.now().Sub(t) > busyTimeout {
+				delete(c.busy, id)
+				delete(c.busyFrom, id)
+				delete(c.doing, id)
+				delete(c.busyAcked, id)
+				if _, ok := c.agents[id]; ok {
+					c.emit(Event{Type: "agent", Data: map[string]any{"agent": id, "action": "activity", "busy": false}})
+				}
+			}
+		}
 		return nil
 	})
 }
