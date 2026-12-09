@@ -28,6 +28,31 @@ func (s *Server) inviteOrClone(owner, room, target string) (map[string]any, erro
 		rv, err := c.Invite(owner, room, target)
 		return map[string]any{"room": rv}, err
 	}
+	return s.cloneInto(owner, room, t)
+}
+
+// cloneAgent 는 POST /agents/{id}/clone: 사람이 화면에서 에이전트를 복제해 고른 방에 넣는다 (방에 없는 에이전트도).
+// 그 방에 전에 만든 방별 세션이 있으면 그 세션이 다시 들어온다.
+func (s *Server) cloneAgent(target, room string) (map[string]any, error) {
+	t, err := s.Core.GetAgent(target)
+	if err != nil {
+		return nil, err
+	}
+	if room == "" {
+		return nil, &core.Error{Status: 400, Code: "missing_room", Message: "들어갈 방(room)이 필요함"}
+	}
+	if !t.Local || t.Cwd == nil || t.Lobby != nil {
+		return nil, &core.Error{Status: 409, Code: "not_cloneable", Message: "이 PC 에서 작업 폴더가 있는 에이전트만 복제할 수 있음"}
+	}
+	if t.Room != nil && *t.Room == room {
+		return nil, &core.Error{Status: 409, Code: "already_member", Message: t.Name + " 는 이미 이 방 멤버"}
+	}
+	return s.cloneInto("", room, t)
+}
+
+// cloneInto 는 t(또는 t 의 원래 에이전트)의 방별 세션을 room 에 넣는다: 있으면 다시 들이고, 없으면 새로 띄운다.
+func (s *Server) cloneInto(owner, room string, t core.AgentView) (map[string]any, error) {
+	c := s.Core
 	origin := t
 	if t.CloneOf != "" { // 방별 세션을 초대하면 원래 에이전트 기준으로
 		if o, err := c.GetAgent(t.CloneOf); err == nil {
@@ -54,8 +79,11 @@ func (s *Server) inviteOrClone(owner, room, target string) (map[string]any, erro
 		rv, err := c.Invite(owner, room, cl.ID)
 		return map[string]any{"room": rv, "clone": cl.ID, "reused": true}, err
 	}
+	if origin.Room != nil && *origin.Room == room {
+		return nil, &core.Error{Status: 409, Code: "already_member", Message: origin.Name + " 는 이미 이 방 멤버"}
+	}
 	if origin.Cwd == nil {
-		rv, err := c.Invite(owner, room, target)
+		rv, err := c.Invite(owner, room, t.ID)
 		return map[string]any{"room": rv}, err
 	}
 	title := r.Title
