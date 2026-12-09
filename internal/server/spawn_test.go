@@ -9,61 +9,79 @@ import (
 	"atalk/internal/core"
 )
 
-// 웹에서 사람이 새 에이전트를 만들 때: 띄운 쪽은 방장(없으면 이 PC 의 다른 에이전트), 첫 지시는 없어도 된다.
-func TestHumanSpawn(t *testing.T) {
+// 화면에서 에이전트 복제 (POST /agents/{id}/clone): 방에 없는 에이전트도 방별 세션으로 고른 방에 넣는다.
+func TestCloneAgent(t *testing.T) {
 	s, err := New(Options{Root: t.TempDir(), MachineID: "m1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	c := s.Core
 	h := s.routes()
-	cwd := t.TempDir()
-	for _, sid := range []string{"o", "x"} {
-		if _, err := s.Core.Register(core.RegisterInput{Kind: "claude-code", SessionID: sid, Cwd: &cwd}); err != nil {
+	cwd, gone := t.TempDir(), t.TempDir()+"/없음"
+	reg := func(sid, dir string) string {
+		r, err := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: sid, Cwd: &dir})
+		if err != nil {
 			t.Fatal(err)
 		}
+		return r.Agent.ID
 	}
-	if _, err := s.Core.CreateRoom("claude-code_o", "r1", "방", 0); err != nil {
+	o, w := reg("o", cwd), reg("w", gone)
+	if _, err := c.CreateRoom(o, "r1", "방1", 0); err != nil {
 		t.Fatal(err)
 	}
-	call := func(body string) (int, string) {
-		r := httptest.NewRequest("POST", "/spawn", strings.NewReader(body))
+	call := func(id, body string) (int, map[string]any) {
+		r := httptest.NewRequest("POST", "/agents/"+id+"/clone", strings.NewReader(body))
 		r.Header.Set("content-type", "application/json")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		var out struct {
-			Error struct{ Code string } `json:"error"`
-		}
-		_ = json.Unmarshal(w.Body.Bytes(), &out)
-		return w.Code, out.Error.Code
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
 	}
-
-	if a, err := s.spawner("r1"); err != nil || a.ID != "claude-code_o" {
-		t.Fatalf("방장이 띄운 쪽이어야 함: %v %v", a.ID, err)
+	code := func(out map[string]any) string {
+		e, _ := out["error"].(map[string]any)
+		s, _ := e["code"].(string)
+		return s
 	}
-	if _, err := s.spawner("없는방"); err == nil {
-		t.Fatal("없는 방은 실패해야 함")
+	if st, out := call(o, `{}`); st != 400 || code(out) != "missing_room" {
+		t.Fatalf("방 없이: %d %v", st, out)
 	}
-	if code, ec := call(`{"human":true,"kind":"claude-code","name":"새"}`); code != 400 || ec != "missing_room" {
-		t.Fatalf("방 없이: %d %s", code, ec)
+	if st, out := call(o, `{"room":"r1"}`); st != 409 || code(out) != "already_member" {
+		t.Fatalf("이미 그 방: %d %v", st, out)
 	}
-	// 첫 지시 없이도 검사를 통과한다 (실제로 띄우지 않게 없는 폴더로 멈춘다)
-	if code, ec := call(`{"human":true,"room":"r1","kind":"claude-code","name":"새","cwd":"` + strings.ReplaceAll(cwd, `\`, `\\`) + `/없음"}`); ec != "no_cwd" {
-		t.Fatalf("첫 지시 없이: %d %s", code, ec)
+	// 방에 없는(대기 중) 에이전트도 보통 초대가 아니라 방별 세션으로 (작업 폴더가 없어 띄우기 직전에 멈춤)
+	if _, err := s.cloneAgent(w, "r1"); err == nil || !strings.Contains(err.Error(), "작업 폴더") {
+		t.Fatalf("복제 길이어야 함: %v", err)
 	}
-	// 사람이 아니면 첫 지시가 필요하다
-	if _, ec := call(`{"by":"claude-code_o","room":"r1","kind":"claude-code"}`); ec != "missing_prompt" {
-		t.Fatalf("에이전트가 띄울 때: %s", ec)
+	if v, _ := c.GetAgent(w); v.Room != nil {
+		t.Fatal("원래 에이전트는 그대로 (방에 들어가지 않음)")
 	}
-	// 방장이 나가 방이 닫혀도 이 PC 의 다른 에이전트로 띄운다
-	if err := s.Core.Leave("claude-code_o", "시험"); err != nil {
+	// 전에 만든 방별 세션이 있으면 그 세션이 다시 들어온다
+	tok, err := c.NewCloneSpawn(w, "r1", "대기·방1", "", w)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if a, err := s.spawner("r1"); err != nil || !a.Local || a.Cwd == nil {
-		t.Fatalf("닫힌 방: %v %v", a.ID, err)
+	cl, err := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: "cl", Cwd: &cwd, Spawn: tok})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if p := humanIntro("r1"); !strings.Contains(p, "r1") || !strings.Contains(p, "인사") {
-		t.Fatal(p)
+	if err := c.Leave(cl.Agent.ID, "시험"); err != nil {
+		t.Fatal(err)
+	}
+	if st, out := call(w, `{"room":"r1"}`); st != 200 || out["clone"] != cl.Agent.ID {
+		t.Fatalf("다시 쓰기: %d %v", st, out)
+	}
+	// 방별 세션을 복제해도 원래 에이전트 기준: 이미 r1 에 방별 세션이 있음
+	if st, out := call(cl.Agent.ID, `{"room":"r1"}`); st != 409 || code(out) != "already_member" {
+		t.Fatalf("이미 멤버: %d %v", st, out)
+	}
+	// 원래 에이전트가 있는 방으로 그 방별 세션을 복제하면 안 됨
+	if _, err := c.CreateRoom(w, "r2", "방2", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.cloneAgent(cl.Agent.ID, "r2"); err == nil || !strings.Contains(err.Error(), "이미") {
+		t.Fatalf("원래 에이전트가 있는 방: %v", err)
 	}
 }
 
