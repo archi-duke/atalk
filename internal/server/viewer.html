@@ -116,6 +116,7 @@
   .agent-detail ul { margin:0; padding-left:16px; }
   .agent-detail li { margin:1px 0; }
   .agent-detail li i { font-style:normal; color:var(--muted); }
+  .agent-detail .card-btn { margin:0; padding:0 4px; font-size:11.5px; white-space:nowrap; }
   .agent-detail .tags { color:var(--muted); font-size:11px; }
   .agent-detail code { font:11.5px ui-monospace,Consolas,monospace; }
   .agent-detail button { border:1px solid var(--line); background:var(--bg); color:var(--fg); border-radius:6px; padding:0 6px; font-size:11px; cursor:pointer; margin-left:4px; }
@@ -1094,7 +1095,8 @@ function agentDetail(x) {
     kv("폴더", x.local && x.cwd ? "<code>" + esc(x.cwd) + '</code><button data-copy="' + esc(x.cwd) + '">복사</button>' : x.local ? "" : "(다른 PC — 표시 안 함)") +
     kv("종류", esc(x.kind)) + kv("상위 에이전트", x.spawned_by ? esc(nameOf(x.spawned_by)) : "") +
     kv("사람", x.human ? esc(x.human) : "") + kv("능력", (x.capabilities || []).map(esc).join(", ")) +
-    (DATA ? "" : kv("A2A 카드", '<button data-card="' + esc(x.id) + '">A2A 카드 보기…</button>' + ((x.skills || []).length || (x.cautions || []).length ? ' <span class="tags">할 수 있는 일 ' + (x.skills || []).length + " · 주의사항 " + (x.cautions || []).length + "</span>" : ""))) +
+    // 왼쪽 이름 자리가 카드 보기 버튼, 오른쪽에 할 수 있는 일·주의사항 수
+    (DATA ? "" : '<div><b><button class="card-btn" data-card="' + esc(x.id) + '" title="A2A 카드 보기">A2A 카드</button></b><span>할 수 있는 일 ' + (x.skills || []).length + " · 주의사항 " + (x.cautions || []).length + "</span></div>") +
     kv("등록", esc(when(x.registered_at))) + kv("PID", x.local && x.pid ? String(x.pid) : "") + headlessDetail(x) + "</div>";
 }
 
