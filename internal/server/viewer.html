@@ -113,7 +113,6 @@
   .agent-detail div { display:flex; gap:8px; padding:2px 0; min-width:0; }
   .agent-detail b { flex:none; width:64px; color:var(--muted); font-weight:500; }
   .agent-detail span { min-width:0; overflow-wrap:anywhere; }
-  .agent-detail .hl-mode { max-width:100%; }
   .agent-detail ul { margin:0; padding-left:16px; }
   .agent-detail li { margin:1px 0; }
   .agent-detail li i { font-style:normal; color:var(--muted); }
@@ -261,7 +260,6 @@
   .sys { text-align:center; margin:6px 0; }
 
   .m { display:flex; gap:8px; margin-top:2px; align-items:flex-start; }
-  .hl-mode { font-size:12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--fg); padding:1px 4px; }
   .hl-ico { font-size:13px; color:var(--muted); margin-right:4px; align-self:center; cursor:help; }
   .kids { white-space:nowrap; flex:none; border:1px solid var(--line); background:var(--panel); color:var(--muted); font-size:12px; cursor:pointer; padding:1px 8px 1px 6px; margin-left:6px; border-radius:10px; display:inline-flex; align-items:center; gap:3px; }
   .kids .tri { font-size:15px; line-height:1; }
@@ -768,26 +766,19 @@ const HL_MODES = [["", "이어받기 (CLI 에서 쓰던 모드)"], ["default", "
 // Codex 는 실행 중에 묻지 않음 → 정한 범위(샌드박스)로, opencode 는 모두 허용만 따로
 const HL_MODES_CODEX = [["", "작업 폴더 쓰기 (기본)"], ["plan", "읽기만"], ["bypassPermissions", "모두 허용 (샌드박스 없음)"]];
 const HL_MODES_OPENCODE = [["", "설정을 따름 (묻는 것은 웹 카드)"], ["bypassPermissions", "모두 자동 허용"]];
-const hlModeSelect = (x) => '<select class="hl-mode" data-id="' + esc(x.id) + '" title="숨김(창 없이) 턴의 권한 모드 (창이 없어 허용 목록 밖 도구는 웹 카드로 물음)">' +
-  (x.kind === "codex" ? HL_MODES_CODEX : x.kind === "opencode" ? HL_MODES_OPENCODE : HL_MODES).map(([v, t]) => '<option value="' + v + '"' + ((x.headless_mode || "") === v ? " selected" : "") + ">" + t + "</option>").join("") + "</select>";
+const hlModeName = (x) => ((x.kind === "codex" ? HL_MODES_CODEX : x.kind === "opencode" ? HL_MODES_OPENCODE : HL_MODES).find(([v]) => v === (x.headless_mode || "")) || ["", x.headless_mode])[1];
+const CTX_HINT = '<span class="tags" title="에이전트를 우측 클릭하면 바꿀 수 있습니다">우클릭으로 바꾸기</span>';
 const headlessButtons = (x) => {
   if (!x.local || x.kind !== "claude-code" || x.lobby) return "";
-  // 목록 한 줄에는 상태 아이콘만: ☁ = 창 없이(헤드리스) 도는 중. 바꾸기·권한은 줄을 눌러 펼친 상세에서
-  if (x.headless) return '<span class="hl-ico" title="숨김: 창 없이 돌고, 메시지가 오면 데몬이 한 턴씩 실행합니다 (줄을 눌러 상세에서 보이기·권한)">☁</span>';
+  // 목록 한 줄에는 상태 아이콘만: ☁ = 창 없이(헤드리스) 도는 중. 바꾸기·권한은 우클릭 메뉴에서
+  if (x.headless) return '<span class="hl-ico" title="숨김: 창 없이 돌고, 메시지가 오면 데몬이 한 턴씩 실행합니다 (우클릭해서 보이기·권한)">☁</span>';
   return "";
 };
-// 상세: 실행 방식(CLI ↔ 헤드리스)과 헤드리스 권한 모드
+// 상세: 실행 방식(CLI ↔ 숨김)과 숨김일 때 권한 — 보기만, 바꾸기는 우클릭 메뉴 (ctxItems)
 const headlessDetail = (x) => {
   if (!x.local || !["claude-code", "codex", "opencode"].includes(x.kind) || x.lobby || DATA) return "";
-  const btn = x.headless && x.busy
-    ? '<button data-headless="off" data-id="' + esc(x.id) + '" title="이번 턴이 끝나면 CLI 창으로 엽니다">끝나면 보이기</button> ' +
-      '<button data-force="1" data-id="' + esc(x.id) + '" title="도는 턴을 지금 중단하고 같은 세션을 CLI 창으로 엽니다 (이어서 하게 할 수도 있음)">⚡ 지금 중단하고 보이기</button> ' +
-      '<button data-stop="1" data-id="' + esc(x.id) + '" title="도는 턴만 중단합니다 (숨김은 그대로, 다음 메시지가 오면 다시 돎)">■ 중단</button>'
-    : x.headless
-    ? '<button data-headless="off" data-id="' + esc(x.id) + '" title="CLI 창으로 다시 엽니다 (그동안의 대화가 그대로 보임). 일하는 중이면 이번 턴이 끝난 뒤">보이기 (Show)</button>'
-    : (x.status === "in_room" || x.status === "waiting") && !x.busy ? '<button data-headless="on" data-id="' + esc(x.id) + '" title="CLI 창을 닫고 창 없이 이어 갑니다. 메시지가 오면 데몬이 한 턴씩 실행합니다">숨기기 (Hide)</button>' : "";
-  return "<div><b>실행</b><span>" + (x.headless ? "☁ 숨김 (창 없음) " : "보임 (CLI 창) ") + btn + "</span></div>" +
-    "<div><b>숨김일 때 권한</b><span>" + hlModeSelect(x) + "</span></div>";
+  return "<div><b>실행</b><span>" + (x.headless ? "☁ 숨김 (창 없음)" : "보임 (CLI 창)") + (x.headless && x.busy ? " · 작업 중" : "") + " " + CTX_HINT + "</span></div>" +
+    "<div><b>숨김일 때 권한</b><span>" + esc(hlModeName(x)) + "</span></div>";
 };
 function editAgentIcon(id) {
   const a = agents[id];
@@ -994,8 +985,6 @@ function renderSide() {
       if (e.target.closest(".del, .wake")) return;
       openAgent = openAgent === el.dataset.a ? null : el.dataset.a; renderSide();
     }));
-    $("#list").querySelectorAll("[data-icon-agent]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); editAgentIcon(b.dataset.iconAgent); }));
-    $("#list").querySelectorAll("[data-card]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openCard(b.dataset.card); }));
     $("#list").querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async (e) => {
       e.stopPropagation();
       try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "복사됨"; } catch { b.textContent = "복사 실패"; }
@@ -1005,13 +994,6 @@ function renderSide() {
       loadSide();
     };
     $("#list").querySelectorAll("[data-wake]").forEach((b) => (b.onclick = () => wakeAgent(b.dataset.wake, b)));
-    $("#list").querySelectorAll(".hl-mode").forEach((sel) => {
-      sel.onclick = (e) => e.stopPropagation();
-      sel.onchange = () => setHlMode(sel.dataset.id, sel.value);
-    });
-    $("#list").querySelectorAll("[data-headless]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setHeadless(b.dataset.id, b.dataset.headless === "on", b); }));
-    $("#list").querySelectorAll("[data-force]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); forceShow(b.dataset.id, b); }));
-    $("#list").querySelectorAll("[data-stop]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); stopTurn(b.dataset.id, b); }));
     $("#list").querySelectorAll(".del").forEach((b) => (b.onclick = () => {
       if (confirm("'" + nameOf(b.dataset.id) + "' 네임카드를 삭제할까요? (지난 대화의 이름은 그대로 보입니다)")) del([b.dataset.id]);
     }));
@@ -1113,9 +1095,8 @@ function agentDetail(x) {
     kv("폴더", x.local && x.cwd ? "<code>" + esc(x.cwd) + '</code><button data-copy="' + esc(x.cwd) + '">복사</button>' : x.local ? "" : "(다른 PC — 표시 안 함)") +
     kv("종류", esc(x.kind)) + kv("상위 에이전트", x.spawned_by ? esc(nameOf(x.spawned_by)) : "") +
     kv("사람", x.human ? esc(x.human) : "") + kv("능력", (x.capabilities || []).map(esc).join(", ")) +
-    (DATA ? "" : kv("A2A 카드", '<button data-card="' + esc(x.id) + '">A2A 카드 보기…</button>' + ((x.skills || []).length || (x.cautions || []).length ? ' <span class="tags">할 수 있는 일 ' + (x.skills || []).length + " · 주의사항 " + (x.cautions || []).length + "</span>" : ""))) +
-    kv("등록", esc(when(x.registered_at))) + kv("PID", x.local && x.pid ? String(x.pid) : "") + headlessDetail(x) +
-    (DATA ? "" : '<div><b>아이콘</b><span><button data-icon-agent="' + esc(x.id) + '">아이콘 변경…</button></span></div>') + "</div>";
+    kv("A2A 카드", (x.skills || []).length || (x.cautions || []).length ? '<span class="tags">할 수 있는 일 ' + (x.skills || []).length + " · 주의사항 " + (x.cautions || []).length + "</span>" : "") +
+    kv("등록", esc(when(x.registered_at))) + kv("PID", x.local && x.pid ? String(x.pid) : "") + headlessDetail(x) + "</div>";
 }
 
 // 대화방 카드 안의 참여 에이전트 상태: "● 마스터  ● 오1 작업중 #5  ○ 오2"
