@@ -141,6 +141,10 @@
   .menu.ctx { position:fixed; right:auto; top:auto; z-index:50; }
   .menu.ctx .who { padding:4px 10px 6px; font-size:12px; color:var(--muted); border-bottom:1px solid var(--line); margin-bottom:4px; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .menu.ctx button:disabled { color:var(--muted); cursor:default; background:none; }
+  .menu.ctx hr { border:0; border-top:1px solid var(--line); margin:4px 2px; }
+  .menu.ctx .sub { padding:4px 10px 2px; font-size:11px; color:var(--muted); }
+  .menu.ctx button.opt { padding-left:22px; position:relative; }
+  .menu.ctx button.opt.on::before { content:"✓"; position:absolute; left:8px; color:var(--accent); }
   .settings header .hb { display:flex; align-items:center; gap:8px; }
   #cardJson[aria-pressed=true] { background:var(--sel); font-weight:600; }
   .cd-top { display:flex; gap:12px; align-items:center; padding:12px 0 4px; }
@@ -486,7 +490,7 @@
     <footer><span class="msg" id="invMsg"></span><button class="btn2">닫기</button></footer>
   </form>
 </dialog>
-<div class="menu ctx" id="ctxMenu" hidden role="menu"><div class="who" id="ctxWho"></div><button id="ctxClone" role="menuitem">복제해서 방에 넣기…</button></div>
+<div class="menu ctx" id="ctxMenu" hidden role="menu"></div>
 <dialog class="settings" id="cloneDlg" aria-labelledby="cloneTitle">
   <form id="cloneForm">
     <header><h2 id="cloneTitle">에이전트 복제</h2><button type="button" class="x" id="cloneX" aria-label="닫기">×</button></header>
@@ -785,6 +789,16 @@ const headlessDetail = (x) => {
   return "<div><b>실행</b><span>" + (x.headless ? "☁ 숨김 (창 없음) " : "보임 (CLI 창) ") + btn + "</span></div>" +
     "<div><b>숨김일 때 권한</b><span>" + hlModeSelect(x) + "</span></div>";
 };
+function editAgentIcon(id) {
+  const a = agents[id];
+  if (a) openIconEditor({ title: a.name + " 아이콘", current: a.avatar || "", name: a.name, color: KIND_COLOR[a.kind] || "#8a9099",
+    save: (icon) => send("PATCH", "/agents/" + encodeURIComponent(a.id), { avatar: icon }) });
+}
+async function setHlMode(id, mode) {
+  const r = await fetch("/agents/" + encodeURIComponent(id) + "/headless-mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }) }).then((x) => x.json()).catch((e) => ({ ok: false, error: { message: String(e) } }));
+  if (!r.ok) alert(r.error?.message || "바꾸지 못함");
+  loadSide();
+}
 async function setHeadless(id, on, btn) {
   if (on && !confirm("'" + nameOf(id) + "' 의 CLI 창을 닫고 숨길까요(Hide)?\n창 없이 이어 가고, 메시지가 오면 데몬이 한 턴씩 실행합니다. [보이기]로 언제든 다시 창을 열 수 있습니다.")) return;
   if (btn) btn.disabled = true;
@@ -980,12 +994,7 @@ function renderSide() {
       if (e.target.closest(".del, .wake")) return;
       openAgent = openAgent === el.dataset.a ? null : el.dataset.a; renderSide();
     }));
-    $("#list").querySelectorAll("[data-icon-agent]").forEach((b) => (b.onclick = (e) => {
-      e.stopPropagation();
-      const a = agents[b.dataset.iconAgent];
-      if (a) openIconEditor({ title: a.name + " 아이콘", current: a.avatar || "", name: a.name, color: KIND_COLOR[a.kind] || "#8a9099",
-        save: (icon) => send("PATCH", "/agents/" + encodeURIComponent(a.id), { avatar: icon }) });
-    }));
+    $("#list").querySelectorAll("[data-icon-agent]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); editAgentIcon(b.dataset.iconAgent); }));
     $("#list").querySelectorAll("[data-card]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); openCard(b.dataset.card); }));
     $("#list").querySelectorAll("[data-copy]").forEach((b) => (b.onclick = async (e) => {
       e.stopPropagation();
@@ -998,11 +1007,7 @@ function renderSide() {
     $("#list").querySelectorAll("[data-wake]").forEach((b) => (b.onclick = () => wakeAgent(b.dataset.wake, b)));
     $("#list").querySelectorAll(".hl-mode").forEach((sel) => {
       sel.onclick = (e) => e.stopPropagation();
-      sel.onchange = async () => {
-        const r = await fetch("/agents/" + encodeURIComponent(sel.dataset.id) + "/headless-mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: sel.value }) }).then((x) => x.json()).catch((e) => ({ ok: false, error: { message: String(e) } }));
-        if (!r.ok) alert(r.error?.message || "바꾸지 못함");
-        loadSide();
-      };
+      sel.onchange = () => setHlMode(sel.dataset.id, sel.value);
     });
     $("#list").querySelectorAll("[data-headless]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); setHeadless(b.dataset.id, b.dataset.headless === "on", b); }));
     $("#list").querySelectorAll("[data-force]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); forceShow(b.dataset.id, b); }));
@@ -1574,6 +1579,23 @@ function cloneBlock(a) { // 복제할 수 없는 이유 ("" 이면 가능)
   return "";
 }
 function hideCtx() { $("#ctxMenu").hidden = true; ctxAgent = null; }
+// 우측 메뉴: 에이전트 상세의 동작(복제·보이기/숨기기·숨김일 때 권한·아이콘·카드)을 바로
+function ctxItems(a) {
+  const it = (act, label, title, dis) => '<button role="menuitem" data-act="' + act + '"' + (dis ? " disabled" : "") + ' title="' + esc(title || "") + '">' + label + "</button>";
+  const why = cloneBlock(a);
+  let h = '<div class="who">' + esc(a.name + (a.clone_of && agents[a.clone_of] ? " (" + agents[a.clone_of].name + " 의 방별 세션)" : "")) + "</div>" +
+    it("clone", "복제해서 방에 넣기…", why || "같은 종류·같은 작업 폴더로 새 세션을 띄워 고른 방에 넣습니다", !!why);
+  if (a.local && ["claude-code", "codex", "opencode"].includes(a.kind) && !a.lobby) { // 상세의 실행·권한과 같은 조건
+    const run = a.headless && a.busy
+      ? it("show", "끝나면 보이기", "이번 턴이 끝나면 CLI 창으로 엽니다") + it("force", "⚡ 지금 중단하고 보이기", "도는 턴을 지금 중단하고 같은 세션을 CLI 창으로 엽니다") + it("stop", "■ 중단", "도는 턴만 중단합니다 (숨김은 그대로)")
+      : a.headless ? it("show", "보이기 (Show)", "CLI 창으로 다시 엽니다 (그동안의 대화가 그대로 보임)")
+      : (a.status === "in_room" || a.status === "waiting") && !a.busy ? it("hide", "숨기기 (Hide)", "CLI 창을 닫고 창 없이 이어 갑니다") : "";
+    const modes = a.kind === "codex" ? HL_MODES_CODEX : a.kind === "opencode" ? HL_MODES_OPENCODE : HL_MODES;
+    h += "<hr>" + run + '<div class="sub">숨김일 때 권한</div>' +
+      modes.map(([v, t]) => '<button role="menuitemradio" class="opt' + ((a.headless_mode || "") === v ? " on" : "") + '" data-act="mode" data-mode="' + v + '" aria-checked="' + ((a.headless_mode || "") === v) + '">' + esc(t) + "</button>").join("");
+  }
+  return h + "<hr>" + it("icon", "아이콘 변경…") + it("card", "A2A 카드 보기…");
+}
 document.addEventListener("contextmenu", (e) => {
   if (DATA) return;
   const el = e.target.closest("[data-agent]");
@@ -1581,19 +1603,30 @@ document.addEventListener("contextmenu", (e) => {
   if (!a) { hideCtx(); return; }
   e.preventDefault();
   ctxAgent = a.id;
-  const why = cloneBlock(a);
-  $("#ctxWho").textContent = a.name + (a.clone_of && agents[a.clone_of] ? " (" + agents[a.clone_of].name + " 의 방별 세션)" : "");
-  $("#ctxClone").disabled = !!why; $("#ctxClone").title = why || "같은 종류·같은 작업 폴더로 새 세션을 띄워 고른 방에 넣습니다";
   const m = $("#ctxMenu");
+  m.innerHTML = ctxItems(a);
   m.hidden = false;
-  m.style.left = Math.min(e.clientX, innerWidth - m.offsetWidth - 8) + "px";
-  m.style.top = Math.min(e.clientY, innerHeight - m.offsetHeight - 8) + "px";
+  m.style.left = Math.max(4, Math.min(e.clientX, innerWidth - m.offsetWidth - 8)) + "px";
+  m.style.top = Math.max(4, Math.min(e.clientY, innerHeight - m.offsetHeight - 8)) + "px";
 });
 document.addEventListener("click", (e) => { if (!e.target.closest("#ctxMenu")) hideCtx(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(); });
 addEventListener("blur", hideCtx); addEventListener("resize", hideCtx);
 document.addEventListener("scroll", hideCtx, true);
-$("#ctxClone").onclick = () => { const id = ctxAgent; hideCtx(); if (id) openClone(id); };
+$("#ctxMenu").onclick = (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b || b.disabled) return;
+  const id = ctxAgent, act = b.dataset.act;
+  hideCtx();
+  if (!id || !agents[id]) return;
+  if (act === "clone") openClone(id);
+  else if (act === "show" || act === "hide") setHeadless(id, act === "hide");
+  else if (act === "force") forceShow(id);
+  else if (act === "stop") stopTurn(id);
+  else if (act === "mode") setHlMode(id, b.dataset.mode);
+  else if (act === "icon") editAgentIcon(id);
+  else if (act === "card") openCard(id);
+};
 function openClone(id) {
   const a = agents[id], o = originOf(a);
   // 이미 원래 에이전트나 그 방별 세션이 있는 방은 뺀다
