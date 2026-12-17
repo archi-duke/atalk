@@ -247,6 +247,15 @@ func (c *Client) Activity(id string, busy bool) error {
 	return c.call("POST", "/agents/"+esc(id)+"/activity", map[string]any{"busy": busy}, nil, 0)
 }
 
+// BgStart 는 백그라운드로 걸어 둔 작업을 알린다. BgDone 은 끝난 작업(all 이면 전부)을 지운다.
+func (c *Client) BgStart(id, task, text string) error {
+	return c.call("POST", "/agents/"+esc(id)+"/background", map[string]any{"start": map[string]any{"id": task, "text": text}}, nil, 0)
+}
+
+func (c *Client) BgDone(id string, tasks []string, all bool) error {
+	return c.call("POST", "/agents/"+esc(id)+"/background", map[string]any{"done": tasks, "all": all}, nil, 0)
+}
+
 // Doing 은 지금 하는 일 한 줄을 알린다 (작업 중으로도 표시).
 func (c *Client) Doing(id, text string) error {
 	return c.call("POST", "/agents/"+esc(id)+"/activity", map[string]any{"busy": true, "doing": text}, nil, 0)

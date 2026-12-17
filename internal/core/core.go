@@ -42,7 +42,7 @@ func must(err error) {
 
 type Options struct {
 	Root      string
-	MachineID string // 이 PC 의 ID (paths.MachineID). 없으면 실행할 때마다 새로 만든다 (테스트용)
+	MachineID string        // 이 PC 의 ID (paths.MachineID). 없으면 실행할 때마다 새로 만든다 (테스트용)
 	AwayGrace time.Duration // away 가 이 시간을 넘으면 강제 퇴장 (기본 30분)
 	IsAlive   func(pid int) bool
 	Now       func() time.Time
@@ -56,17 +56,18 @@ type Atalk struct {
 	isAlive   func(int) bool
 	procMark  func(int) string
 	machineID string
-	busy      map[string]time.Time // 일하는 중인 에이전트 → 마지막 신호 시각 (메모리에만)
-	busyFrom  map[string]time.Time // 이번 작업을 시작한 시각 (화면의 "작업 중 0:42")
-	doing     map[string]string    // 지금 하는 일 한 줄 ("Bash: go test ./..."), 훅이 도구를 쓰기 직전에 알림
-	spawns    map[string]pendingSpawn // atalk spawn 표식 → 띄운 에이전트·방·이름 (메모리에만, 10분)
-	needInput map[string]string // 사람의 확인을 기다리는 에이전트 → 내용 (메모리에만)
-	approvals map[string]bool   // 웹에서 [허용]/[거부]로 답할 수 있는 허가 요청이 있는 에이전트 (헤드리스, 메모리에만)
-	askSeq    map[string][2]any // 에이전트 → 마지막 확인 카드의 방·번호 (답을 카드에 남길 때)
-	asking    map[string]bool   // atalk ask 로 질문하고 답을 기다리는 에이전트 (일을 이어 가도 확인 필요 표시를 풀지 않음)
-	hold      map[string]bool   // 시스템 확인 창 알림: 일을 이어 가도 풀지 않고, 창이 닫혀 데몬이 풀 때까지 둔다 (server/os_prompts.go)
-	listenAt  map[string]time.Time // 메시지 대기 훅(Claude wait)이 마지막으로 확인한 시각 (메모리에만)
-	idleAt    map[string]time.Time // 일을 마친 시각 — 끝난 직후 대기 훅이 다시 걸리기 전까지는 알림 꺼짐으로 보지 않는다
+	busy      map[string]time.Time       // 일하는 중인 에이전트 → 마지막 신호 시각 (메모리에만)
+	busyFrom  map[string]time.Time       // 이번 작업을 시작한 시각 (화면의 "작업 중 0:42")
+	doing     map[string]string          // 지금 하는 일 한 줄 ("Bash: go test ./..."), 훅이 도구를 쓰기 직전에 알림
+	spawns    map[string]pendingSpawn    // atalk spawn 표식 → 띄운 에이전트·방·이름 (메모리에만, 10분)
+	bg        map[string][]BgTask        // 백그라운드로 걸어 둔 작업 (background.go, 메모리에만)
+	needInput map[string]string          // 사람의 확인을 기다리는 에이전트 → 내용 (메모리에만)
+	approvals map[string]bool            // 웹에서 [허용]/[거부]로 답할 수 있는 허가 요청이 있는 에이전트 (헤드리스, 메모리에만)
+	askSeq    map[string][2]any          // 에이전트 → 마지막 확인 카드의 방·번호 (답을 카드에 남길 때)
+	asking    map[string]bool            // atalk ask 로 질문하고 답을 기다리는 에이전트 (일을 이어 가도 확인 필요 표시를 풀지 않음)
+	hold      map[string]bool            // 시스템 확인 창 알림: 일을 이어 가도 풀지 않고, 창이 닫혀 데몬이 풀 때까지 둔다 (server/os_prompts.go)
+	listenAt  map[string]time.Time       // 메시지 대기 훅(Claude wait)이 마지막으로 확인한 시각 (메모리에만)
+	idleAt    map[string]time.Time       // 일을 마친 시각 — 끝난 직후 대기 훅이 다시 걸리기 전까지는 알림 꺼짐으로 보지 않는다
 	busyAcked map[string]map[string]bool // 작업 중 자동 수신 확인을 이미 보낸 상대 (에이전트 → 보낸 이). 작업이 끝나면 비움
 	halt      map[string]time.Time       // 긴급 중지를 건 에이전트 → 건 시각 (halt.go). 작업이 끝나면 비움
 	now       func() time.Time
@@ -497,6 +498,7 @@ func (c *Atalk) view(card *AgentCard) AgentView {
 			v.BusySince = t.UTC().Format(time.RFC3339)
 		}
 	}
+	v.Background = c.bgOf(card.ID)
 	v.Listening = c.isListening(card.ID)
 	v.NeedsInput = c.needInput[card.ID]
 	v.Approval = c.approvals[card.ID]
@@ -2879,7 +2881,9 @@ func IsAllMention(m string) bool {
 }
 
 // Say 는 사람이 agent 를 통해 room 에 직접 쓴 말을 올린다. 앞쪽 "@이름"(이름 또는 id)은 받는 대상.
-func (c *Atalk) Say(agent, room, text string) (Message, error) { return c.SayReply(agent, room, text, nil) }
+func (c *Atalk) Say(agent, room, text string) (Message, error) {
+	return c.SayReply(agent, room, text, nil)
+}
 
 // SayReply 는 Say 에 더해 특정 메시지에 대한 답장으로 보낸다 (웹 화면의 말풍선 답장하기).
 func (c *Atalk) SayReply(agent, room, text string, replyTo *int) (Message, error) {

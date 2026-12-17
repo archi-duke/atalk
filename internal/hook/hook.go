@@ -44,6 +44,8 @@ type Input struct {
 	// PreToolUse
 	ToolName  string          `json:"tool_name"`
 	ToolInput json.RawMessage `json:"tool_input"`
+	// PostToolUse: 도구 결과 (백그라운드 작업 번호를 찾는 데 쓴다, background.go)
+	ToolResponse json.RawMessage `json:"tool_response"`
 }
 
 // Run 은 stdin 에서 훅 입력을 읽고 stdout 에 훅 출력을 쓴다.
@@ -85,6 +87,9 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 	case "session-start":
 		if healthy {
 			out = sessionStart(c, kind, in)
+			if in.Source == "startup" || in.Source == "resume" { // 새 프로세스: 전에 걸어 둔 백그라운드 작업은 없다 (compact·clear 는 같은 프로세스라 둔다)
+				_ = c.BgDone(core.MakeAgentID(kind, in.SessionID), nil, true)
+			}
 		}
 	case "pre": // PreToolUse(모든 도구): 곧 쓸 도구를 기억 — 허가 창이 뜨면 그 내용으로 알림. 질문 도구면 바로 질문을 대화방에
 		rememberTool(id, in)
@@ -133,6 +138,9 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		}
 	case "tool": // PostToolUse (백그라운드): 지금까지 쓴 응답 문장(흰색 ●)을 실시간으로 기록 + 작업 중 신호 갱신. 도구 줄(녹색 ●)·출력은 남기지 않음
 		if healthy {
+			if bid, text := bgStartOf(in); bid != "" {
+				_ = c.BgStart(id, bid, text) // 백그라운드로 걸어 둔 작업 (턴이 끝나도 "⏳ 백그라운드" 로 보이게)
+			}
 			_ = c.Activity(id, true) // 일을 이어 감 → "확인 필요" 도 풀림 (허가했거나 답했음)
 		}
 		texts, p, wake := turnInfo(in.TranscriptPath)
@@ -149,6 +157,7 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 			if out == nil { // 턴이 끝남: 질문으로 끝났으면 질문 카드 (auto_ask.go)
 				autoAsk(c, id, in)
 			}
+			bgCheckDone(c, id, in) // 끝났다고 알려 온 백그라운드 작업은 지운다
 		}
 	case "prompt":
 		echoPrompt(c, id, in)
@@ -160,6 +169,7 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		echoTurnEnd(c, id, in) // Esc 로 중단한 턴의 남은 문장
 		if healthy {
 			_ = c.Activity(id, false)
+			_ = c.BgDone(id, nil, true) // 세션이 끝나면 걸어 둔 백그라운드 작업도 함께 끝난다
 			if !Headless() { // 헤드리스 턴은 한 턴마다 끝난다 — 자리를 비운 것이 아님
 				_ = c.Away(id, "session_end:"+orDefault(in.Reason, "exit"))
 			}

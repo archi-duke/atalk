@@ -377,6 +377,7 @@
   .typing .t .el { font-variant-numeric:tabular-nums; white-space:nowrap; }
   .typing .t .what { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; color:var(--fg); opacity:.8; }
   .typing .t.wait .what { opacity:.6; }
+  .typing .t.bg .what { opacity:.7; }
   .typing .t.stall .el { color:var(--fail); }
   .typing .dots { display:inline-flex; gap:2px; flex:none; }
   .typing .dots i { width:4px; height:4px; border-radius:50%; background:var(--task); animation:pulse 1.2s ease-in-out infinite; }
@@ -1803,6 +1804,7 @@ function agentStatus(a, m) {
   if (a?.needs_input) return { cls: "busy", text: "🙋 확인 필요", title: "사용자 확인 필요: " + a.needs_input + " (에이전트 창(CLI)에서 답하세요)" };
   if (busy) return { cls: "busy", text: "작업 중", title: "일하는 중 (CLI 에서 받은 일 포함)" };
   const noRoom = status === "waiting" ? " · 방 없음" : "";
+  if (a?.background?.length) return { cls: "busy", text: "⏳ 백그라운드" + (a.background.length > 1 ? " " + a.background.length : ""), title: "턴을 끝내고 백그라운드 작업의 결과를 기다리는 중 (끝나면 스스로 이어서 처리): " + a.background.map((t) => t.text).join(", ") };
   if (deaf(a)) return { cls: "off", text: "🔕 알림 꺼짐" + noRoom, title: DEAF_HINT };
   if (status === "waiting") return { cls: "idle", text: "방 없음", title: "켜져 있지만 들어간 방이 없음" };
   return { cls: "idle", text: "대기", title: "방에 있고 대기 중 (메시지가 오면 깨어남)" };
@@ -1864,6 +1866,13 @@ function renderTyping() {
         (canHalt(a) ? '<button type="button" class="halt" data-halt="' + esc(m.agent) + '"' + (a.halting ? " disabled" : "") + ' title="' + (a.halting ? "긴급 중지를 걸었습니다 — 다음 도구 시점에 멈춥니다" : "긴급 중지 — 지금 작업을 멈추게 합니다") + '">' + (a.halting ? "⏹ 멈추는 중…" : "⏹ 중지") + "</button>" : "") + "</div>");
       continue;
     }
+    // 턴을 끝내고 백그라운드 작업을 기다리는 중 (측정·CI 대기 등) — 끝나면 스스로 깨어나 이어서 처리
+    if (a?.background?.length && !a.needs_input) {
+      const bg = a.background, t0 = Math.min(...bg.map((t) => Date.parse(t.since) || Date.now()));
+      const what = "백그라운드: " + bg[0].text + (bg.length > 1 ? " 외 " + (bg.length - 1) : "");
+      rows.push('<div class="t bg" data-since="' + t0 + '" title="' + esc(m.name + " — 결과를 기다리는 중: " + bg.map((t) => t.text).join(", ")) + '">' + ico(m.agent) + "<b>" + esc(m.name) + '</b><span class="el"></span><span class="what">⏳ ' + esc(what) + "</span></div>");
+      continue;
+    }
     // 사람이 이 에이전트에게 보낸 말을 아직 받지 않음 (깨어나는 중이거나 알림이 꺼져 있음)
     const pend = msgs.filter((x) => x.human && x.seq > (m.cursor || 0) && (x.to || []).includes(m.agent) && Date.now() - Date.parse(x.ts) < 30 * 60000);
     if (pend.length && !a?.needs_input) {
@@ -1891,7 +1900,7 @@ function tickTyping() {
     const h = Math.floor(sec / 3600), mm = Math.floor(sec / 60) % 60, ss = String(sec % 60).padStart(2, "0");
     r.querySelector(".el").textContent = (h ? h + ":" + String(mm).padStart(2, "0") : mm) + ":" + ss;
     const at = doingAt[r.dataset.agent];
-    r.classList.toggle("stall", !!at && now - at > STALL_SEC * 1000);
+    r.classList.toggle("stall", !r.classList.contains("bg") && !!at && now - at > STALL_SEC * 1000);
   }
 }
 setInterval(tickTyping, 1000);

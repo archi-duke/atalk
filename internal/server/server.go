@@ -446,6 +446,24 @@ func (s *Server) routes() http.Handler {
 		}
 		return map[string]any{}, c.SetActivity(r.PathValue("id"), b.Busy)
 	})
+	// 백그라운드 작업: {start:{id,text}} 시작 · {done:[id…]} 끝남 · {all:true} 전부 지움 — Claude Code 훅
+	h("POST /agents/{id}/background", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct {
+			Start *struct {
+				ID   string `json:"id"`
+				Text string `json:"text"`
+			} `json:"start"`
+			Done []string `json:"done"`
+			All  bool     `json:"all"`
+		}
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		if b.Start != nil {
+			return map[string]any{}, c.BgStart(r.PathValue("id"), b.Start.ID, b.Start.Text)
+		}
+		return map[string]any{}, c.BgDone(r.PathValue("id"), b.Done, b.All)
+	})
 	// 카드 PID 를 지금 창의 것으로 (Claude Code 훅). 원격·참여자에게는 열지 않는다
 	h("POST /agents/{id}/pid", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
