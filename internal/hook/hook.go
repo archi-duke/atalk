@@ -532,10 +532,13 @@ func turnInfo(path string) (texts []string, prompt string, wake []int) {
 		slices.Reverse(texts)
 		return texts, prompt, wake
 	}
+	seen := false // 이번 턴의 항목을 지났는지 (turn_duration 경계용)
 	for i := len(lines) - 1; i >= 0; i-- {
 		var e struct {
-			Type    string `json:"type"`
-			IsMeta  bool   `json:"isMeta"`
+			Type             string `json:"type"`
+			Subtype          string `json:"subtype"`
+			IsMeta           bool   `json:"isMeta"`
+			IsCompactSummary bool   `json:"isCompactSummary"` // 대화 요약 (컨텍스트가 차서 줄인 앞부분). 사람의 입력이 아니고, 그 앞은 이전 턴들
 			Message struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
@@ -561,7 +564,17 @@ func turnInfo(path string) (texts []string, prompt string, wake []int) {
 		} else {
 			_ = json.Unmarshal(e.Message.Content, &blocks)
 		}
+		if e.Type == "user" || e.Type == "assistant" || e.Type == "attachment" {
+			seen = true
+		}
 		switch e.Type {
+		case "system":
+			// 앞 턴이 끝난 자리 → 이번 턴은 여기까지 (사람 입력이 아닌 것으로 시작한 턴이 앞 턴들의 문장을 끌어오지 않게.
+			// 예: 되살리기로 다시 연 세션이 대기 훅 알림으로 깨어나면, 며칠 전 턴의 응답·대화 요약까지 기록되던 문제)
+			// 파일 끝에 있는 것은 방금 끝난 이 턴의 것이므로, 이 턴의 항목을 하나라도 지난 뒤에만 경계로 본다.
+			if e.Subtype == "turn_duration" && seen {
+				return done()
+			}
 		case "attachment":
 			if e.Attachment.Type == "queued_command" && strings.TrimSpace(e.Attachment.Prompt) != "" && !core.IsSystemPrompt(e.Attachment.Prompt) {
 				prompt = e.Attachment.Prompt
@@ -586,6 +599,9 @@ func turnInfo(path string) (texts []string, prompt string, wake []int) {
 						return done()
 					}
 				}
+			}
+			if e.IsCompactSummary {
+				return done()
 			}
 			if e.IsMeta {
 				continue

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"atalk/internal/core"
 )
 
 func TestTurnTexts(t *testing.T) {
@@ -52,6 +54,20 @@ func TestTurnTexts(t *testing.T) {
 	}
 	if _, p, w := turnInfo(write(wakeN, final, user, final)); p != "파일 몇 개야?" || w != nil {
 		t.Fatalf("사람 입력 턴은 wake 없음: %q %v", p, w)
+	}
+	// 앞 턴이 끝난 자리(turn_duration)·대화 요약은 경계: 번호 없는 알림(대기 훅 깨움)으로 시작한 턴이 며칠 전 턴의 응답과
+	// 대화 요약("This session is being continued…")을 끌어와 CLI 입력·응답으로 기록하던 문제 (되살리기로 다시 연 세션)
+	compact := `{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation that ran out of context."}}`
+	ended := `{"type":"system","subtype":"turn_duration"}`
+	bare := `{"type":"user","message":{"content":"<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>"}}`
+	if got, p, w := turnInfo(write(compact, interim, ended, bare, toolUse, toolRes, final, ended)); p != "" || w != nil || strings.Join(got, "|") != "42개입니다." { // 끝의 turn_duration 은 이 턴의 것
+		t.Fatalf("앞 턴 끝이 경계: %q %q %v", got, p, w)
+	}
+	if got, p, _ := turnInfo(write(compact, interim)); p != "" || strings.Join(got, "|") != "세어 보겠습니다." {
+		t.Fatalf("대화 요약은 사람 입력이 아님: %q %q", got, p)
+	}
+	if !core.IsSystemPrompt("This session is being continued from a previous conversation that ran out of context.") {
+		t.Fatal("대화 요약은 CLI 입력으로 기록하지 않음")
 	}
 	if a, _ := turnTexts(""); len(a) != 0 {
 		t.Fatal("경로 없음")
