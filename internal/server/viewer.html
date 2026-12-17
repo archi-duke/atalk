@@ -259,6 +259,16 @@
   .day { text-align:center; margin:14px 0 10px; }
   .day span, .sys span { display:inline-block; background:var(--sys-bg); color:var(--sys); font-size:12px; padding:3px 12px; border-radius:12px; }
   .sys { text-align:center; margin:6px 0; }
+  .sys span + span { margin-left:4px; }
+  .flow { text-align:center; margin:6px 0; }
+  .flow button { font:inherit; font-size:12px; color:var(--muted); background:var(--sys-bg); border:1px dashed var(--line, #ccc); border-radius:12px; padding:3px 12px; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .flow button:hover { color:inherit; border-style:solid; }
+  .flow .st.ok { color:#2e7d32; } .flow .st.run { color:var(--task); }
+  .flow .cnt { opacity:.8; }
+  #pins { padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; gap:4px; }
+  #pins button { font:inherit; font-size:13px; text-align:left; background:#fff4e0; color:#7a4a00; border:1px solid #f0c27a; border-radius:8px; padding:5px 10px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #pins button:hover { border-color:#d08a1e; }
+  .m.flash .bubble { outline:2px solid #f0a020; }
   .sys .recall { cursor:pointer; }
   .sys .recall:hover { outline:1px solid var(--task); }
   .sys .recall::after { content:" ↺"; color:var(--task); font-weight:600; }
@@ -439,7 +449,7 @@
     <div class="chat-head" id="head" hidden>
       <button class="back" id="back" aria-label="뒤로">‹</button>
       <div class="grow"><h2 id="title"></h2><div class="sub" id="sub"></div><div class="purpose" id="purpose" hidden></div></div>
-      <label class="notes-tg" title="에이전트가 작업 중간에 쓴 말(📝 작업 메모)을 보이거나 감춥니다"><input type="checkbox" id="showNotes"> 작업 메모 보기</label>
+      <label class="notes-tg" title="꺼 두면 사람이 봐야 할 메시지만 보이고, 에이전트끼리 주고받은 일은 진행 상태 한 줄로 접힙니다. 켜면 에이전트끼리의 본문, CLI 기록(창에 직접 친 말과 응답·작업 중간 글), 접수 알림까지 모두 보입니다"><input type="checkbox" id="showNotes"> 상세 보기</label>
       <select id="view" title="누구의 시점으로 볼지 (오른쪽 말풍선)"></select>
       <div class="menu-wrap" id="menuWrap"><button class="btn" id="menuBtn" title="방 메뉴" aria-haspopup="true">⋯</button>
         <div class="menu" id="menu" hidden>
@@ -454,6 +464,7 @@
       </div>
     </div>
     <div class="members" id="members"></div>
+    <div id="pins" hidden></div>
     <div id="msgs"><div class="empty">왼쪽에서 대화방을 고르세요.</div></div>
     <div class="typing" id="typing" aria-live="polite"></div>
     <div class="presence" id="presence"></div>
@@ -652,7 +663,8 @@ const TYPE_KO = { task: "작업 요청", result: "결과", status: "상태" };
 let openAgent = null; // 에이전트 탭에서 펼친 카드
 let tab = "rooms", selected = null, agents = {}, rooms = [], previews = {}, roomLogs = {};
 let viewer = localGet("atalk.viewer") || "human";
-let showNotes = localGet("atalk.notes") !== "0"; // 작업 메모 보기 (기본: 보임)
+let showNotes = localGet("atalk.detail") === "1"; // 상세 보기 (기본: 꺼짐 — 사람이 봐야 할 메시지만, 에이전트끼리의 일은 한 줄로)
+const flowOpen = new Set(); // 펼친 에이전트끼리 흐름 (첫 메시지 번호)
 
 function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
@@ -1263,10 +1275,19 @@ async function recallAgent(seq) {
   } catch (err) { toast("불러오지 못함: " + (err.message || err)); }
   loadSide();
 }
+$("#pins").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pin]");
+  const el = b && document.getElementById("s" + b.dataset.pin);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600);
+});
 $("#msgs").addEventListener("keydown", (e) => { const rc = e.target.closest?.("[data-recall]"); if (rc && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); recallAgent(Number(rc.dataset.recall)); } });
 $("#msgs").addEventListener("click", (e) => {
   const rc = e.target.closest("[data-recall]");
   if (rc) { recallAgent(Number(rc.dataset.recall)); return; }
+  const fl = e.target.closest("[data-flow]");
+  if (fl) { const k = Number(fl.dataset.flow); flowOpen.has(k) ? flowOpen.delete(k) : flowOpen.add(k); renderChat(false); return; }
   const nt = e.target.closest(".bubble.note.long");
   if (nt && !e.target.closest("a") && !String(getSelection())) {
     const seq = Number(nt.dataset.note);
@@ -1329,14 +1350,67 @@ function renderChat(scroll) {
   const push = (k, h) => { keys.push(k); htmls.push(h); };
   // 작업 메모 감추기 (방 위 "작업 메모 보기" 체크): 감추면 말풍선 묶음·날짜 구분도 남은 메시지로만
   const isNote = (m) => !!(m.echo && !m.human && m.reply_to && sentTo.has(m.from + "|" + m.reply_to));
-  const shown = showNotes ? msgs : msgs.filter((m) => !isNote(m));
+  // 방에 보이는 기준 (상세 보기 꺼짐): ① 사람이 봐야 하는 메시지는 그대로 ② 에이전트끼리 주고받은 흐름은 진행 상태 한 줄로(눌러서 펼침)
+  // ③ CLI 기록(창에 직접 친 말·응답·작업 중간 글)과 접수 알림(📥)은 상세 보기에서만. 사용자 확인 필요(🙋)는 언제나 보인다.
+  const rootOf = (m) => { let r = m; for (let n = 0; r.reply_to && bySeq[r.reply_to] && n < 100; n++) r = bySeq[r.reply_to]; return r; };
+  const kindOf = (m) => {
+    if (m.type === "system") return "sys";
+    if (m.type === "status" && (m.body || "").startsWith(ASK_PREFIX)) return "human";
+    if (m.echo || (m.type === "status" && (m.body || "").startsWith("📥"))) return "detail";
+    if (m.human) return "human";
+    const r = rootOf(m);
+    if (r.human) return "human"; // 사람이 시작한 흐름의 답
+    if (r === m && !(m.to || []).length) return "human"; // 방 전체에 한 말 (인사·공지)
+    return "flow";
+  };
+  let shown = msgs;
+  if (!showNotes) {
+    const flows = {}; // 흐름 첫 메시지 번호 → 그 흐름의 메시지들
+    const kinds = new Map(msgs.map((m) => [m, kindOf(m)]));
+    for (const m of msgs) if (kinds.get(m) === "flow") (flows[rootOf(m).seq] ||= []).push(m);
+    shown = [];
+    let sysRun = null;
+    for (const m of msgs) {
+      const k = kinds.get(m);
+      if (k === "detail") continue;
+      if (k === "sys") { // 연달아 나온 입장·퇴장은 한 줄로
+        if (sysRun) { sysRun.group.push(m); continue; }
+        sysRun = { type: "system", group: [m], seq: m.seq, ts: m.ts };
+        shown.push(sysRun);
+        continue;
+      }
+      sysRun = null;
+      if (k === "flow") {
+        const root = rootOf(m).seq, list = flows[root];
+        if (list[0] === m) shown.push({ type: "system", flow: root, list, seq: m.seq, ts: m.ts });
+        if (!flowOpen.has(root)) continue;
+      }
+      shown.push(m);
+    }
+  }
+  const flowLine = (root, list) => {
+    const r = bySeq[root] || list[0], last = list[list.length - 1];
+    const to = (r.to || []).filter((t) => t !== r.from).map((t) => esc(nameOf(t))).join(", ");
+    const done = list.find((x) => x.type === "result" && x.from !== r.from);
+    const st = r.type === "task" ? (done ? '<span class="st ok">✓ 완료 (#' + done.seq + ")</span>" : '<span class="st run">⏳ 진행 중</span>')
+      : r.type === "result" ? '<span class="st ok">✓ 결과</span>' : '<span class="st">💬 대화</span>';
+    const open = flowOpen.has(root);
+    return '<div class="flow"><button type="button" data-flow="' + root + '" aria-expanded="' + open + '" title="에이전트끼리 주고받은 일 — 눌러서 ' + (open ? "접기" : "본문 보기") + '">' +
+      "⇄ <b>" + esc(nameOf(r.from)) + (to ? " → " + to : "") + "</b> · " + esc(clean(r.body).replace(/\s+/g, " ").slice(0, 60)) + " · " + st +
+      ' <span class="cnt">' + list.length + "개 · " + hhmm(last.ts) + (open ? " ▾" : " ▸") + "</span></button></div>";
+  };
   let lastDay = "";
   shown.forEach((m, i, arr) => {
     const dk = dayKey(m.ts);
     if (dk !== lastDay) { push("d" + dk, '<div class="day"><span>' + esc(dayLabel(m.ts)) + "</span></div>"); lastDay = dk; }
+    if (m.flow) { push("f" + m.flow, flowLine(m.flow, m.list)); return; }
     if (m.type === "system") { // "OO 퇴장 / 자리 비움" 은 눌러서 다시 불러오기 (recall.go)
-      const rc = !DATA && /^.+? (퇴장|자리 비움)/.test(m.body || "");
-      push("s" + m.seq, '<div class="sys"><span' + (rc ? ' class="recall" role="button" tabindex="0" data-recall="' + m.seq + '" title="눌러서 이 에이전트를 이 방으로 다시 불러오기"' : "") + ">" + esc(clean(m.body)) + "</span></div>");
+      const one = (x) => {
+        const rc = !DATA && /^.+? (퇴장|자리 비움)/.test(x.body || "");
+        return "<span" + (rc ? ' class="recall" role="button" tabindex="0" data-recall="' + x.seq + '" title="눌러서 이 에이전트를 이 방으로 다시 불러오기"' : "") + ">" + esc(clean(x.body)) + "</span>";
+      };
+      const g = m.group || [m];
+      push("s" + m.seq + "-" + g.length, '<div class="sys">' + g.map(one).join(" ") + "</div>");
       return;
     }
     const prev = arr[i - 1], next = arr[i + 1];
@@ -1379,6 +1453,14 @@ function renderChat(scroll) {
     if (keys.length > prev.keys.length) box.insertAdjacentHTML("beforeend", htmls.slice(prev.keys.length).join(""));
   } else box.innerHTML = htmls.join("");
   lastChat = { room: room.room_id, keys, htmls, bySeq };
+  // 답을 기다리는 질문·확인(🙋)은 방 위쪽에 고정 — 답하거나 CLI 창에서 답하면 사라진다. 누르면 그 카드로
+  const pins = DATA ? [] : room.members.map((x) => {
+    if (!agents[x.agent]?.needs_input) return null;
+    const ask = [...msgs].reverse().find((m) => m.from === x.agent && m.type === "status" && (m.body || "").startsWith(ASK_PREFIX));
+    return ask ? '<button type="button" data-pin="' + ask.seq + '" title="눌러서 질문 카드로">🙋 <b>' + esc(x.name) + "</b> · " + esc(clean(ask.body.slice(ASK_PREFIX.length)).replace(/\s+/g, " ").slice(0, 120)) + "</button>" : null;
+  }).filter(Boolean);
+  $("#pins").hidden = !pins.length;
+  if ($("#pins").innerHTML !== pins.join("")) $("#pins").innerHTML = pins.join("");
   markLongNotes(box);
   renderReplying();
   if (scroll || atBottom) scrollBottom(box);
@@ -1971,7 +2053,7 @@ $("#compose").onsubmit = async (e) => {
 
 $("#view").onchange = (e) => { viewer = e.target.value; localSet("atalk.viewer", viewer); renderChat(false); };
 $("#showNotes").checked = showNotes;
-$("#showNotes").onchange = (e) => { showNotes = e.target.checked; localSet("atalk.notes", showNotes ? "1" : "0"); renderChat(false); };
+$("#showNotes").onchange = (e) => { showNotes = e.target.checked; localSet("atalk.detail", showNotes ? "1" : "0"); renderChat(false); };
 
 // ───────── 웹 사용자 (어드민·접속 신청) ─────────
 {
