@@ -146,6 +146,9 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 			out = stop(c, kind, in)
 			// 응답이 끝났으면 대기. 처리할 방 메시지가 있어 Claude 를 계속 일하게 하면(block) 작업 중 유지
 			_ = c.Activity(id, out != nil)
+			if out == nil { // 턴이 끝남: 질문으로 끝났으면 질문 카드 (auto_ask.go)
+				autoAsk(c, id, in)
+			}
 		}
 	case "prompt":
 		echoPrompt(c, id, in)

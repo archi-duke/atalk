@@ -265,6 +265,10 @@
   .flow button:hover { color:inherit; border-style:solid; }
   .flow .st.ok { color:#2e7d32; } .flow .st.run { color:var(--task); }
   .flow .cnt { opacity:.8; }
+  #pins { padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; gap:4px; }
+  #pins button { font:inherit; font-size:13px; text-align:left; background:#fff4e0; color:#7a4a00; border:1px solid #f0c27a; border-radius:8px; padding:5px 10px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #pins button:hover { border-color:#d08a1e; }
+  .m.flash .bubble { outline:2px solid #f0a020; }
   .sys .recall { cursor:pointer; }
   .sys .recall:hover { outline:1px solid var(--task); }
   .sys .recall::after { content:" ↺"; color:var(--task); font-weight:600; }
@@ -460,6 +464,7 @@
       </div>
     </div>
     <div class="members" id="members"></div>
+    <div id="pins" hidden></div>
     <div id="msgs"><div class="empty">왼쪽에서 대화방을 고르세요.</div></div>
     <div class="typing" id="typing" aria-live="polite"></div>
     <div class="presence" id="presence"></div>
@@ -1270,6 +1275,13 @@ async function recallAgent(seq) {
   } catch (err) { toast("불러오지 못함: " + (err.message || err)); }
   loadSide();
 }
+$("#pins").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pin]");
+  const el = b && document.getElementById("s" + b.dataset.pin);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600);
+});
 $("#msgs").addEventListener("keydown", (e) => { const rc = e.target.closest?.("[data-recall]"); if (rc && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); recallAgent(Number(rc.dataset.recall)); } });
 $("#msgs").addEventListener("click", (e) => {
   const rc = e.target.closest("[data-recall]");
@@ -1441,6 +1453,14 @@ function renderChat(scroll) {
     if (keys.length > prev.keys.length) box.insertAdjacentHTML("beforeend", htmls.slice(prev.keys.length).join(""));
   } else box.innerHTML = htmls.join("");
   lastChat = { room: room.room_id, keys, htmls, bySeq };
+  // 답을 기다리는 질문·확인(🙋)은 방 위쪽에 고정 — 답하거나 CLI 창에서 답하면 사라진다. 누르면 그 카드로
+  const pins = DATA ? [] : room.members.map((x) => {
+    if (!agents[x.agent]?.needs_input) return null;
+    const ask = [...msgs].reverse().find((m) => m.from === x.agent && m.type === "status" && (m.body || "").startsWith(ASK_PREFIX));
+    return ask ? '<button type="button" data-pin="' + ask.seq + '" title="눌러서 질문 카드로">🙋 <b>' + esc(x.name) + "</b> · " + esc(clean(ask.body.slice(ASK_PREFIX.length)).replace(/\s+/g, " ").slice(0, 120)) + "</button>" : null;
+  }).filter(Boolean);
+  $("#pins").hidden = !pins.length;
+  if ($("#pins").innerHTML !== pins.join("")) $("#pins").innerHTML = pins.join("");
   markLongNotes(box);
   renderReplying();
   if (scroll || atBottom) scrollBottom(box);
