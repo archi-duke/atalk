@@ -588,6 +588,14 @@ func (s *Server) routes() http.Handler {
 		// 다른 방에 있는 이 PC 에이전트는 방별 세션을 새로 띄워 들인다 (clone.go)
 		return s.inviteOrClone(b.Agent, r.PathValue("r"), b.Target)
 	})
+	// 다시 불러오기: 방에서 나간 에이전트를 그 방으로 (대화의 "OO 퇴장" 알림을 눌러서, recall.go)
+	h("POST /rooms/{r}/recall", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct{ Agent, Name string }
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		return s.recall(r.PathValue("r"), b.Agent, b.Name)
+	})
 	h("POST /agents/{id}/clone", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct{ Room string }
 		if err := readBody(r, &b); err != nil {
