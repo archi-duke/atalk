@@ -127,6 +127,10 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		if len(texts) > 0 {
 			enqueue(c, id, client.EchoEvent{Reply: true, Texts: texts, Final: ptrBool(false), Prompt: p, Wake: wake})
 		}
+	case "gate": // PreToolUse·PostToolUse (동기): 긴급 중지면 멈추게, 작업 중에 온 메시지는 바로 전달 (gate.go)
+		if healthy {
+			out = gate(c, id, in)
+		}
 	case "tool": // PostToolUse (백그라운드): 지금까지 쓴 응답 문장(흰색 ●)을 실시간으로 기록 + 작업 중 신호 갱신. 도구 줄(녹색 ●)·출력은 남기지 않음
 		if healthy {
 			_ = c.Activity(id, true) // 일을 이어 감 → "확인 필요" 도 풀림 (허가했거나 답했음)

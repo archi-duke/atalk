@@ -415,7 +415,17 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
     } catch {}
   }
 
+  // 긴급 중지: 사람이 웹에서 걸면(데몬 core/halt.go) 일하는 세션의 턴을 바로 중단한다
+  async function haltCheck(sid: string, st: State) {
+    try {
+      if (!(await apiAs(st.id, "GET", `/agents/${enc(st.id)}/gate`)).halt) return
+      await client.session.abort({ path: { id: sid } })
+      await client.tui.showToast({ body: { message: "ATalk: 사람이 웹에서 긴급 중지했습니다", variant: "warning" } }).catch(() => {})
+    } catch {}
+  }
+
   const timer = setInterval(() => {
+    for (const [sid, st] of sessions) if (st.busy) void haltCheck(sid, st)
     for (const sid of sessions.keys()) void pump(sid)
     void adoptResumed()
   }, POLL_MS)

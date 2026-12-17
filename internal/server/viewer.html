@@ -372,6 +372,9 @@
   .typing .nums { display:inline-flex; gap:4px; align-items:center; flex:none; }
   .typing .jump { border:1px solid var(--line); background:var(--panel); color:var(--task); border-radius:8px; padding:0 6px; font-size:11px; font-weight:600; cursor:pointer; line-height:16px; }
   .typing .jump:hover { border-color:var(--task); }
+  .typing .halt { flex:none; border:1px solid var(--line); background:var(--panel); color:var(--fail); border-radius:8px; padding:0 6px; font-size:11px; font-weight:600; cursor:pointer; line-height:16px; white-space:nowrap; }
+  .typing .halt:hover:not(:disabled) { border-color:var(--fail); }
+  .typing .halt:disabled { opacity:.7; cursor:default; }
   .presence .p { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
   .presence .p b { font-weight:600; color:var(--fg); }
   .pd { width:7px; height:7px; border-radius:50%; flex:none; }
@@ -821,6 +824,19 @@ async function stopTurn(id, btn) {
     toast(!r.ok ? (r.error?.message || "중단하지 못했습니다") : nameOf(id) + " 의 턴을 중단했습니다");
   } catch { toast("데몬에 연결할 수 없습니다"); }
   if (btn) btn.disabled = false;
+  loadSide();
+}
+// 긴급 중지: 숨김 턴(이 PC)은 바로 끊고, 창이 있는 Claude Code·opencode 는 다음 도구 시점에 멈추게 한다 (core/halt.go)
+const canHalt = (a) => !!a && !a.lobby && (["claude-code", "opencode"].includes(a.kind) || (a.local && a.headless));
+async function haltAgent(id, btn) {
+  const a = agents[id];
+  if (a?.local && a.headless) return stopTurn(id, btn);
+  if (!confirm("'" + nameOf(id) + "' 의 작업을 긴급 중지할까요?\n" + (a?.kind === "opencode" ? "도는 턴을 바로 중단합니다." : "다음 도구를 쓰기 직전에 막고, 어디까지 했는지 짧게 알린 뒤 응답을 끝내게 합니다. 글만 쓰는 중이면 다음 도구 시점까지 걸릴 수 있습니다. 메시지 대기는 그대로라 다음 메시지를 바로 받습니다."))) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch("/agents/" + encodeURIComponent(id) + "/stop", { method: "POST" }).then((x) => x.json());
+    toast(!r.ok ? (r.error?.message || "중지하지 못했습니다") : r.halting ? nameOf(id) + " 에 긴급 중지를 걸었습니다 — 다음 도구 시점에 멈춥니다" : nameOf(id) + " 의 턴을 중단했습니다");
+  } catch { toast("데몬에 연결할 수 없습니다"); }
   loadSide();
 }
 async function wakeAgent(id, btn) {
@@ -1568,6 +1584,7 @@ function ctxItems(a) {
   const it = (act, label, title, dis) => '<button role="menuitem" data-act="' + act + '"' + (dis ? " disabled" : "") + ' title="' + esc(title || "") + '">' + label + "</button>";
   const why = cloneBlock(a);
   let h = '<div class="who">' + esc(a.name + (a.clone_of && agents[a.clone_of] ? " (" + agents[a.clone_of].name + " 의 방별 세션)" : "")) + "</div>" +
+    (a.busy && canHalt(a) && !(a.local && a.headless) ? it("halt", a.halting ? "⏹ 긴급 중지 걸림…" : "⏹ 긴급 중지", a.halting ? "다음 도구 시점에 멈춥니다" : "지금 작업을 멈추게 합니다 (다음 도구 시점, 메시지 대기는 그대로)", a.halting) + "<hr>" : "") +
     it("clone", "복제해서 방에 넣기…", why || "같은 종류·같은 작업 폴더로 새 세션을 띄워 고른 방에 넣습니다", !!why);
   if (a.local && ["claude-code", "codex", "opencode"].includes(a.kind) && !a.lobby) { // 상세의 실행·권한과 같은 조건
     const run = a.headless && a.busy
@@ -1607,6 +1624,7 @@ $("#ctxMenu").onclick = (e) => {
   else if (act === "show" || act === "hide") setHeadless(id, act === "hide");
   else if (act === "force") forceShow(id);
   else if (act === "stop") stopTurn(id);
+  else if (act === "halt") haltAgent(id);
   else if (act === "mode") setHlMode(id, b.dataset.mode);
   else if (act === "icon") editAgentIcon(id);
   else if (act === "card") openCard(id);
@@ -1736,7 +1754,8 @@ function renderTyping() {
       const nums = open.length ? '<span class="nums">' + open.slice(-3).map((q) => '<button type="button" class="jump" data-seq="' + q + '" title="#' + q + ' 처리 중 — 눌러서 그 메시지로">#' + q + "</button>").join("") +
         (open.length > 3 ? '<span title="#' + open.join(", #") + '">외 ' + (open.length - 3) + "</span>" : "") + "</span>" : "";
       rows.push('<div class="t" data-agent="' + esc(m.agent) + '"' + (since ? ' data-since="' + since + '"' : "") + ' title="' + esc(m.name) + ' 작업 중">' + ico(m.agent) + "<b>" + esc(m.name) + '</b><span class="el"></span>' + nums +
-        (a.doing ? '<span class="what" title="' + esc(a.doing) + '">' + esc(a.doing) + "</span>" : "") + "</div>");
+        (a.doing ? '<span class="what" title="' + esc(a.doing) + '">' + esc(a.doing) + "</span>" : "") +
+        (canHalt(a) ? '<button type="button" class="halt" data-halt="' + esc(m.agent) + '"' + (a.halting ? " disabled" : "") + ' title="' + (a.halting ? "긴급 중지를 걸었습니다 — 다음 도구 시점에 멈춥니다" : "긴급 중지 — 지금 작업을 멈추게 합니다") + '">' + (a.halting ? "⏹ 멈추는 중…" : "⏹ 중지") + "</button>" : "") + "</div>");
       continue;
     }
     // 사람이 이 에이전트에게 보낸 말을 아직 받지 않음 (깨어나는 중이거나 알림이 꺼져 있음)
@@ -1752,6 +1771,8 @@ function renderTyping() {
   tickTyping();
 }
 $("#typing").addEventListener("click", (e) => {
+  const hb = e.target.closest("[data-halt]");
+  if (hb) { if (!hb.disabled) haltAgent(hb.dataset.halt, hb); return; }
   const b = e.target.closest(".jump");
   if (!b) return;
   const t = document.getElementById("s" + b.dataset.seq);

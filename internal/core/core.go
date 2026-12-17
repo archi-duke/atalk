@@ -68,6 +68,7 @@ type Atalk struct {
 	listenAt  map[string]time.Time // 메시지 대기 훅(Claude wait)이 마지막으로 확인한 시각 (메모리에만)
 	idleAt    map[string]time.Time // 일을 마친 시각 — 끝난 직후 대기 훅이 다시 걸리기 전까지는 알림 꺼짐으로 보지 않는다
 	busyAcked map[string]map[string]bool // 작업 중 자동 수신 확인을 이미 보낸 상대 (에이전트 → 보낸 이). 작업이 끝나면 비움
+	halt      map[string]time.Time       // 긴급 중지를 건 에이전트 → 건 시각 (halt.go). 작업이 끝나면 비움
 	now       func() time.Time
 
 	mu          sync.Mutex
@@ -489,6 +490,7 @@ func (c *Atalk) view(card *AgentCard) AgentView {
 	v.Capabilities = slices.Clone(card.Capabilities)
 	v.Local = c.isLocal(card)
 	v.Busy = c.isBusy(card.ID)
+	v.Halting = v.Busy && c.halting(card.ID)
 	if v.Busy {
 		v.Doing = c.doing[card.ID]
 		if t, ok := c.busyFrom[card.ID]; ok {
@@ -1997,6 +1999,9 @@ func (c *Atalk) setActivity(agent string, busy bool, doing *string) error {
 		if busy != was { // 작업 중 구간이 시작·끝남 → 자동 수신 확인을 다시 보낼 수 있게
 			delete(c.busyAcked, agent)
 		}
+		if !busy { // 턴이 끝남 → 긴급 중지도 끝
+			delete(c.halt, agent)
+		}
 		if was != busy {
 			c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "activity", "busy": busy}})
 		}
@@ -2099,6 +2104,7 @@ func (c *Atalk) SweepListening() {
 				delete(c.busyFrom, id)
 				delete(c.doing, id)
 				delete(c.busyAcked, id)
+				delete(c.halt, id)
 				if _, ok := c.agents[id]; ok {
 					c.emit(Event{Type: "agent", Data: map[string]any{"agent": id, "action": "activity", "busy": false}})
 				}

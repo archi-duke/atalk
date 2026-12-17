@@ -379,17 +379,24 @@ func (s *Server) stopTurn(id string) error {
 	return nil
 }
 
-// stopHeadless 는 POST /agents/{id}/stop: 도는 숨김 턴만 중단한다 (숨김은 그대로 — 다음 메시지가 오면 다시 돈다).
+// stopHeadless 는 POST /agents/{id}/stop: 긴급 중지. 도는 숨김 턴이면 바로 끊는다 (숨김은 그대로 — 다음 메시지가 오면 다시 돈다).
+// 창이 있는 세션(다른 PC 에서 연결한 세션도)이면 중지를 걸어 두고, 그 세션의 훅·플러그인이 다음 도구 시점에 턴을 멈춘다 (core/halt.go).
 func (s *Server) stopHeadless(r *http.Request) (any, error) {
 	id := r.PathValue("id")
 	v, err := s.Core.GetAgent(id)
 	if err != nil {
 		return nil, err
 	}
-	if !v.Local {
-		return nil, &core.Error{Status: 409, Code: "not_here", Message: "이 PC 의 에이전트만 중단할 수 있음 (다른 PC 는 그 PC 에서)"}
+	if v.Local && v.Headless {
+		return map[string]any{"stopping": true}, s.stopTurn(id)
 	}
-	return map[string]any{"stopping": true}, s.stopTurn(id)
+	if v.Kind != "claude-code" && v.Kind != "opencode" {
+		return nil, &core.Error{Status: 409, Code: "not_supported", Message: "창이 있는 " + v.Kind + " 는 아직 웹에서 멈출 수 없음 (그 창에서 멈추세요)"}
+	}
+	if err := s.Core.RequestHalt(id); err != nil {
+		return nil, err
+	}
+	return map[string]any{"halting": true}, nil
 }
 
 // openCLI 는 헤드리스 에이전트를 CLI 창으로 다시 연다 (claude --resume <세션>).
