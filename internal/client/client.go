@@ -252,6 +252,19 @@ func (c *Client) Doing(id, text string) error {
 	return c.call("POST", "/agents/"+esc(id)+"/activity", map[string]any{"busy": true, "doing": text}, nil, 0)
 }
 
+// Halting 은 사람이 긴급 중지를 걸었는지 (훅이 도구마다 묻는다). 오류면 false.
+func (c *Client) Halting(id string) bool {
+	var r struct {
+		Halt bool `json:"halt"`
+	}
+	return c.call("GET", "/agents/"+esc(id)+"/gate", nil, &r, 0) == nil && r.Halt
+}
+
+// Stop 은 긴급 중지 (숨김 턴은 끊고, 창이 있으면 다음 도구 시점에).
+func (c *Client) Stop(id string) error {
+	return c.call("POST", "/agents/"+esc(id)+"/stop", map[string]any{}, nil, 0)
+}
+
 // Activate 는 임시 세션을 확정한다 (사람이 처음 입력함).
 func (c *Client) Activate(id string) error {
 	return c.call("POST", "/agents/"+esc(id)+"/activate", map[string]any{}, nil, 0)
