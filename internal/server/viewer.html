@@ -259,6 +259,9 @@
   .day { text-align:center; margin:14px 0 10px; }
   .day span, .sys span { display:inline-block; background:var(--sys-bg); color:var(--sys); font-size:12px; padding:3px 12px; border-radius:12px; }
   .sys { text-align:center; margin:6px 0; }
+  .sys .recall { cursor:pointer; }
+  .sys .recall:hover { outline:1px solid var(--task); }
+  .sys .recall::after { content:" ↺"; color:var(--task); font-weight:600; }
 
   .m { display:flex; gap:8px; margin-top:2px; align-items:flex-start; }
   .hl-ico { font-size:13px; color:var(--muted); margin-right:4px; align-self:center; cursor:help; }
@@ -1246,7 +1249,24 @@ const noteObs = new IntersectionObserver((es) => {
 function markLongNotes(box) {
   for (const b of box.querySelectorAll(".bubble.note")) if (!noteSeen.has(b)) { noteSeen.add(b); noteObs.observe(b); }
 }
+// 다시 불러오기: 다른 방에 있으면 방별 세션, 방 없이 떠 있으면 초대, 꺼졌으면 이전 세션을 이어서 열어 이 방으로,
+// 네임카드가 지워졌으면 이 PC 의 세션 기록으로 다시 만들어 이어서 연다 (recall.go)
+async function recallAgent(seq) {
+  const m = (chat?.messages || []).find((x) => x.seq === seq);
+  if (!m || !chat) return;
+  const who = (m.body.match(/^(.+?) (퇴장|자리 비움)/) || [])[1] || "";
+  if (!confirm("'" + who + "' 을(를) 이 방으로 다시 불러올까요?\n\n· 다른 방에 있으면: 그 세션은 두고 이 방 전용 세션(방별 세션)을 새로 띄웁니다\n· 방 없이 떠 있으면: 초대합니다\n· 꺼져 있거나 네임카드가 지워졌으면: 이전 세션을 새 창에서 이어서 열어 이 방으로 들어오게 합니다 (그때의 대화 맥락 그대로)")) return;
+  try {
+    const r = await send("POST", "/rooms/" + encodeURIComponent(chat.room.room_id) + "/recall", { name: m.body });
+    toast(r.how === "clone" ? who + " 의 방별 세션을 띄웠습니다. 곧 들어와 인사합니다" : r.how === "invite" ? who + " 을(를) 초대했습니다" :
+      r.restored ? "지워진 " + who + " 를 세션 기록으로 되살려 새 창에서 이어서 엽니다. 곧 이 방으로 들어옵니다" : r.launched === false ? who + " 의 창을 앞으로 가져왔습니다" : who + " 의 이전 세션을 새 창에서 이어서 엽니다. 곧 이 방으로 들어옵니다");
+  } catch (err) { toast("불러오지 못함: " + (err.message || err)); }
+  loadSide();
+}
+$("#msgs").addEventListener("keydown", (e) => { const rc = e.target.closest?.("[data-recall]"); if (rc && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); recallAgent(Number(rc.dataset.recall)); } });
 $("#msgs").addEventListener("click", (e) => {
+  const rc = e.target.closest("[data-recall]");
+  if (rc) { recallAgent(Number(rc.dataset.recall)); return; }
   const nt = e.target.closest(".bubble.note.long");
   if (nt && !e.target.closest("a") && !String(getSelection())) {
     const seq = Number(nt.dataset.note);
@@ -1314,7 +1334,11 @@ function renderChat(scroll) {
   shown.forEach((m, i, arr) => {
     const dk = dayKey(m.ts);
     if (dk !== lastDay) { push("d" + dk, '<div class="day"><span>' + esc(dayLabel(m.ts)) + "</span></div>"); lastDay = dk; }
-    if (m.type === "system") { push("s" + m.seq, '<div class="sys"><span>' + esc(clean(m.body)) + "</span></div>"); return; }
+    if (m.type === "system") { // "OO 퇴장 / 자리 비움" 은 눌러서 다시 불러오기 (recall.go)
+      const rc = !DATA && /^.+? (퇴장|자리 비움)/.test(m.body || "");
+      push("s" + m.seq, '<div class="sys"><span' + (rc ? ' class="recall" role="button" tabindex="0" data-recall="' + m.seq + '" title="눌러서 이 에이전트를 이 방으로 다시 불러오기"' : "") + ">" + esc(clean(m.body)) + "</span></div>");
+      return;
+    }
     const prev = arr[i - 1], next = arr[i + 1];
     const same = (a, b) => a && b && a.type !== "system" && b.type !== "system" && a.from === b.from && (a.human || "") === (b.human || "") &&
       dayKey(a.ts) === dayKey(b.ts) && hhmm(a.ts) === hhmm(b.ts);
