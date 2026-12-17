@@ -2488,11 +2488,51 @@ func (c *Atalk) Post(agent, r string, in PostInput) (msg Message, err error) {
 		if in.Human {
 			out.Human = c.humanOf(agent)
 		}
+		if !in.Human && typ == "task" && out.ReplyTo == nil {
+			out.ReplyTo = c.handlingHumanLocked(agent, r)
+		}
 		msg = c.appendMessage(r, out)
 		c.busyAckLocked(r, msg)
 		return nil
 	})
 	return
+}
+
+// delegateWindow: 사람의 요청을 받은 뒤 이 시간 안에 넘긴 작업만 그 요청에 이어 붙인다 (끝 기록을 빠뜨린 옛 요청에 붙지 않게).
+const delegateWindow = 6 * time.Hour
+
+// handlingHumanLocked: 에이전트가 지금 처리 중인 사람의 요청(받은 기록만 있고 끝난 기록이 없는, 가장 최근의 사람 메시지)의 seq.
+// 사람의 요청을 처리하다 다른 에이전트에게 일을 넘기면(답장 지정 없이 보낸 task) 그 작업을 원래 요청에 이어 붙여,
+// 다른 에이전트를 거쳐 온 결과도 방 화면에서 사람의 요청에 딸린 메시지로 보이게 한다.
+func (c *Atalk) handlingHumanLocked(agent, r string) *int {
+	last := map[int]LogEntry{}
+	for _, e := range c.st.Logs(r, agent) {
+		if p, ok := last[e.Seq]; ok && e.State == "received" && p.State != "received" {
+			continue // 끝난 뒤 다시 "전달됨" 이 붙어도 끝난 것으로 본다
+		}
+		last[e.Seq] = e
+	}
+	var seqs []int
+	for seq, e := range last {
+		if e.State != "received" && e.State != "working" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, e.TS); err != nil || c.now().Sub(t) > delegateWindow {
+			continue
+		}
+		seqs = append(seqs, seq)
+	}
+	if len(seqs) == 0 {
+		return nil
+	}
+	slices.Sort(seqs)
+	bySeq := c.st.MessagesBySeq(r, seqs)
+	for i := len(seqs) - 1; i >= 0; i-- {
+		if m, ok := bySeq[seqs[i]]; ok && m.Human != "" {
+			return ptr(seqs[i])
+		}
+	}
+	return nil
 }
 
 // BusyAck 는 작업 중인 에이전트가 메시지를 받았을 때 데몬이 그 에이전트 이름으로 바로 올리는 상태 답장.
