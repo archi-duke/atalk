@@ -60,10 +60,11 @@ type Atalk struct {
 	busyFrom  map[string]time.Time       // 이번 작업을 시작한 시각 (화면의 "작업 중 0:42")
 	doing     map[string]string          // 지금 하는 일 한 줄 ("Bash: go test ./..."), 훅이 도구를 쓰기 직전에 알림
 	spawns    map[string]pendingSpawn    // atalk spawn 표식 → 띄운 에이전트·방·이름 (메모리에만, 10분)
-	bg        map[string][]BgTask        // 백그라운드로 걸어 둔 작업 (background.go, 메모리에만)
+	bg        map[string][]BgTask        // 백그라운드로 걸어 둔 작업 (background.go, background.json 에도)
 	needInput map[string]string          // 사람의 확인을 기다리는 에이전트 → 내용 (메모리에만)
 	approvals map[string]bool            // 웹에서 [허용]/[거부]로 답할 수 있는 허가 요청이 있는 에이전트 (헤드리스, 메모리에만)
 	askSeq    map[string][2]any          // 에이전트 → 마지막 확인 카드의 방·번호 (답을 카드에 남길 때)
+	askChoice map[string]bool            // 선택지가 있는 질문 (답 버튼·카드에 답장·CLI 입력으로만 닫힘, answersAsk)
 	asking    map[string]bool            // atalk ask 로 질문하고 답을 기다리는 에이전트 (일을 이어 가도 확인 필요 표시를 풀지 않음)
 	hold      map[string]bool            // 시스템 확인 창 알림: 일을 이어 가도 풀지 않고, 창이 닫혀 데몬이 풀 때까지 둔다 (server/os_prompts.go)
 	listenAt  map[string]time.Time       // 메시지 대기 훅(Claude wait)이 마지막으로 확인한 시각 (메모리에만)
@@ -148,7 +149,7 @@ func New(opts Options) (*Atalk, error) {
 		}
 		moveLegacy(root, c.now())
 	}
-	if err = c.guard(func() error { c.load(); c.backfillHosts(); return nil }); err != nil {
+	if err = c.guard(func() error { c.load(); c.backfillHosts(); c.loadBg(); return nil }); err != nil {
 		st.Close()
 		return nil, err
 	}
@@ -3405,6 +3406,10 @@ func (c *Atalk) Ask(agent, question string, options []string) error {
 			c.asking = map[string]bool{}
 		}
 		c.asking[agent] = true
+		if c.askChoice == nil {
+			c.askChoice = map[string]bool{}
+		}
+		c.askChoice[agent] = len(opts) > 0
 		delete(c.needInput, agent) // 같은 글이어도 카드를 새로 올리게
 		return nil
 	})
@@ -3451,11 +3456,12 @@ func (c *Atalk) AnswerAsk(agent, answer string) error {
 	})
 }
 
-// answersAsk: 사람의 이 말이 그 에이전트의 질문에 대한 답인지. CLI 창에 직접 친 말(에이전트가 그대로 읽음)과
-// 질문 카드에 답장한 말(웹의 답 버튼 포함)만 답으로 본다. 웹에서 따로 보낸 말("진행 상황 보고해" 등)로는 질문이 닫히지 않는다.
-// 카드 번호를 모르면(데몬을 다시 띄움 등) 예전처럼 사람의 말을 답으로 본다.
+// answersAsk: 사람의 이 말이 그 에이전트의 질문에 대한 답인지.
+// 선택지 없이 글로 물은 질문("머지할까요?" — 응답이 물음표로 끝나 자동으로 올라간 카드 포함)은 그 에이전트에게 한 사람의 말을 모두 답으로 본다 ("그래", "어").
+// 선택지가 있는 질문은 CLI 창에 직접 친 말과 카드에 답장한 말(웹의 답 버튼 포함)만 답으로 본다 —
+// 웹에서 따로 보낸 말("진행 상황 보고해" 등)로 결정을 기다리는 질문이 닫히지 않게. 카드 번호를 모르면(데몬을 다시 띄움 등) 사람의 말을 답으로 본다.
 func (c *Atalk) answersAsk(agent, r string, msg Message) bool {
-	if msg.Echo {
+	if msg.Echo || !c.askChoice[agent] {
 		return true
 	}
 	v, ok := c.askSeq[agent]
@@ -3472,6 +3478,7 @@ func (c *Atalk) endAsk(agent string) {
 		return
 	}
 	delete(c.asking, agent)
+	delete(c.askChoice, agent)
 	delete(c.needInput, agent)
 	delete(c.approvals, agent)
 	c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "need_input", "text": ""}})

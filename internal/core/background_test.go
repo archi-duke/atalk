@@ -47,9 +47,32 @@ func TestAskClosedOnlyByAnswer(t *testing.T) {
 	if c.Asking(a) || ok(c.GetAgent(a)).NeedsInput != "" {
 		t.Fatal("카드에 답장하면 닫혀야 함")
 	}
-	check(t, c.Ask(a, "측정할까요?", nil))
+	check(t, c.Ask(a, "측정할까요?", []string{"예", "아니오"}))
 	ok(c.EchoPrompt(a, "응 측정해"))
 	if c.Asking(a) {
 		t.Fatal("CLI 창에 친 답으로 닫혀야 함")
+	}
+	check(t, c.Ask(a, "파일에 저장해 둘까요?", nil)) // 선택지 없는 질문(자동 카드)은 그 에이전트에게 한 말이면 답
+	ok(c.SayTo(a, "q", []string{a}, "그래", nil))
+	if c.Asking(a) || ok(c.GetAgent(a)).NeedsInput != "" {
+		t.Fatal("글로 물은 질문은 사람의 말로 닫혀야 함")
+	}
+}
+
+// 데몬을 다시 띄워도 백그라운드 작업 기록이 남는다.
+func TestBackgroundSurvivesRestart(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	a, _, _ := setup(t, c)
+	check(t, c.BgStart(a, "b1", "측정"))
+	check(t, c.Close())
+	c2 := e.core()
+	if bg := ok(c2.GetAgent(a)).Background; len(bg) != 1 || bg[0].ID != "b1" {
+		t.Fatalf("재시작 뒤: %+v", bg)
+	}
+	check(t, c2.BgDone(a, []string{"b1"}, false))
+	check(t, c2.Close())
+	if bg := ok(e.core().GetAgent(a)).Background; len(bg) != 0 {
+		t.Fatalf("지운 뒤 재시작: %+v", bg)
 	}
 }
