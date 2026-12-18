@@ -47,10 +47,15 @@ func TestAskClosedOnlyByAnswer(t *testing.T) {
 	if c.Asking(a) || ok(c.GetAgent(a)).NeedsInput != "" {
 		t.Fatal("카드에 답장하면 닫혀야 함")
 	}
-	check(t, c.Ask(a, "측정할까요?", nil))
+	check(t, c.Ask(a, "측정할까요?", []string{"예", "아니오"}))
 	ok(c.EchoPrompt(a, "응 측정해"))
 	if c.Asking(a) {
 		t.Fatal("CLI 창에 친 답으로 닫혀야 함")
+	}
+	check(t, c.Ask(a, "파일에 저장해 둘까요?", nil)) // 선택지 없는 질문(자동 카드)은 그 에이전트에게 한 말이면 답
+	ok(c.SayTo(a, "q", []string{a}, "그래", nil))
+	if c.Asking(a) || ok(c.GetAgent(a)).NeedsInput != "" {
+		t.Fatal("글로 물은 질문은 사람의 말로 닫혀야 함")
 	}
 }
 
