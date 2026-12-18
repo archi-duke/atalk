@@ -53,3 +53,21 @@ func TestAskClosedOnlyByAnswer(t *testing.T) {
 		t.Fatal("CLI 창에 친 답으로 닫혀야 함")
 	}
 }
+
+// 데몬을 다시 띄워도 백그라운드 작업 기록이 남는다.
+func TestBackgroundSurvivesRestart(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	a, _, _ := setup(t, c)
+	check(t, c.BgStart(a, "b1", "측정"))
+	check(t, c.Close())
+	c2 := e.core()
+	if bg := ok(c2.GetAgent(a)).Background; len(bg) != 1 || bg[0].ID != "b1" {
+		t.Fatalf("재시작 뒤: %+v", bg)
+	}
+	check(t, c2.BgDone(a, []string{"b1"}, false))
+	check(t, c2.Close())
+	if bg := ok(e.core().GetAgent(a)).Background; len(bg) != 0 {
+		t.Fatalf("지운 뒤 재시작: %+v", bg)
+	}
+}

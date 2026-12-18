@@ -60,7 +60,7 @@ type Atalk struct {
 	busyFrom  map[string]time.Time       // 이번 작업을 시작한 시각 (화면의 "작업 중 0:42")
 	doing     map[string]string          // 지금 하는 일 한 줄 ("Bash: go test ./..."), 훅이 도구를 쓰기 직전에 알림
 	spawns    map[string]pendingSpawn    // atalk spawn 표식 → 띄운 에이전트·방·이름 (메모리에만, 10분)
-	bg        map[string][]BgTask        // 백그라운드로 걸어 둔 작업 (background.go, 메모리에만)
+	bg        map[string][]BgTask        // 백그라운드로 걸어 둔 작업 (background.go, background.json 에도)
 	needInput map[string]string          // 사람의 확인을 기다리는 에이전트 → 내용 (메모리에만)
 	approvals map[string]bool            // 웹에서 [허용]/[거부]로 답할 수 있는 허가 요청이 있는 에이전트 (헤드리스, 메모리에만)
 	askSeq    map[string][2]any          // 에이전트 → 마지막 확인 카드의 방·번호 (답을 카드에 남길 때)
@@ -148,7 +148,7 @@ func New(opts Options) (*Atalk, error) {
 		}
 		moveLegacy(root, c.now())
 	}
-	if err = c.guard(func() error { c.load(); c.backfillHosts(); return nil }); err != nil {
+	if err = c.guard(func() error { c.load(); c.backfillHosts(); c.loadBg(); return nil }); err != nil {
 		st.Close()
 		return nil, err
 	}

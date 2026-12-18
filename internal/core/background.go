@@ -1,13 +1,41 @@
 package core
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 )
 
-// BgTask 는 에이전트가 백그라운드로 걸어 둔 작업 하나 (Claude Code 의 run_in_background 명령·백그라운드 에이전트·Monitor).
-// 턴을 끝내고 결과를 기다리는 동안에도 "대기" 가 아니라 무엇을 기다리는지 보이게 한다. 메모리에만 둔다.
+// bgFile: 백그라운드 작업 기록을 데몬 재시작 뒤에도 남기는 파일 (데몬을 다시 띄워도 결과를 기다리는 에이전트가 "대기" 로 돌아가지 않게).
+func (c *Atalk) bgFile() string { return filepath.Join(c.Root, "background.json") }
+
+// loadBg 는 New 에서 한 번 읽는다. 끝난 지 오래된 것은 bgOf 가 걸러 낸다.
+func (c *Atalk) loadBg() {
+	var m map[string][]BgTask
+	if found, err := readJSON(c.bgFile(), &m); err == nil && found {
+		for id, list := range m {
+			if _, ok := c.agents[id]; ok && len(list) > 0 {
+				if c.bg == nil {
+					c.bg = map[string][]BgTask{}
+				}
+				c.bg[id] = list
+			}
+		}
+	}
+}
+
+// saveBg: 바뀔 때마다 통째로 쓴다 (작고 드물게 바뀜). 실패해도 화면 표시용이라 무시한다.
+func (c *Atalk) saveBg() {
+	m := c.bg
+	if m == nil {
+		m = map[string][]BgTask{}
+	}
+	_ = writeJSONAtomic(c.bgFile(), m)
+}
+
+// BgTask 는 에이전트가 백그라운드로 걸어 둔 작업 하나 (Claude Code 의 run_in_background 명령·백그라운드 에이전트).
+// 턴을 끝내고 결과를 기다리는 동안에도 "대기" 가 아니라 무엇을 기다리는지 보이게 한다. background.json 에 남긴다.
 type BgTask struct {
 	ID    string `json:"id"`
 	Text  string `json:"text"`
@@ -36,6 +64,7 @@ func (c *Atalk) BgStart(agent, id, text string) error {
 		}
 		list := slices.DeleteFunc(slices.Clone(c.bg[agent]), func(t BgTask) bool { return t.ID == id })
 		c.bg[agent] = append(list, BgTask{ID: id, Text: text, Since: c.now().UTC().Format(time.RFC3339)})
+		c.saveBg()
 		c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "background"}})
 		return nil
 	})
@@ -57,6 +86,7 @@ func (c *Atalk) BgDone(agent string, ids []string, all bool) error {
 			}
 		}
 		if len(c.bg[agent]) != before {
+			c.saveBg()
 			c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "background"}})
 		}
 		return nil
