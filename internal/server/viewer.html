@@ -267,6 +267,10 @@
   .flow button:hover { color:inherit; border-style:solid; }
   .flow .st.ok { color:#2e7d32; } .flow .st.run { color:var(--task); }
   .flow .cnt { opacity:.8; }
+  .flow .tg { display:inline-block; font-weight:600; color:var(--task); margin-right:6px; }
+  .flow button.open { border-style:solid; border-color:var(--task); color:inherit; }
+  .flow.end button { padding:1px 10px; font-size:11px; }
+  .m.inflow { border-left:3px solid var(--task); padding-left:6px; margin-left:4px; background:color-mix(in srgb, var(--task) 5%, transparent); }
   #pins { padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; gap:4px; }
   #pins button { font:inherit; font-size:13px; text-align:left; background:#fff4e0; color:#7a4a00; border:1px solid #f0c27a; border-radius:8px; padding:5px 10px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #pins button:hover { border-color:#d08a1e; }
@@ -1379,6 +1383,7 @@ function renderChat(scroll) {
     return "flow";
   };
   let shown = msgs;
+  const inFlow = new Map(); // 펼친 흐름에 속한 메시지 → 흐름 첫 메시지 번호 (왼쪽 띠로 묶어 보임)
   if (!showNotes) {
     const flows = {}; // 흐름 첫 메시지 번호 → 그 흐름의 메시지들
     const kinds = new Map(msgs.map((m) => [m, kindOf(m)]));
@@ -1399,6 +1404,8 @@ function renderChat(scroll) {
         const root = rootOf(m).seq, list = flows[root];
         if (list[0] === m) shown.push({ type: "system", flow: root, list, seq: m.seq, ts: m.ts });
         if (!flowOpen.has(root)) continue;
+        inFlow.set(m, root);
+        if (list[list.length - 1] === m) { shown.push(m); shown.push({ type: "system", flowEnd: root, seq: m.seq, ts: m.ts }); continue; }
       }
       shown.push(m);
     }
@@ -1410,15 +1417,16 @@ function renderChat(scroll) {
     const st = r.type === "task" ? (done ? '<span class="st ok">✓ 완료 (#' + done.seq + ")</span>" : '<span class="st run">⏳ 진행 중</span>')
       : r.type === "result" ? '<span class="st ok">✓ 결과</span>' : '<span class="st">💬 대화</span>';
     const open = flowOpen.has(root);
-    return '<div class="flow"><button type="button" data-flow="' + root + '" aria-expanded="' + open + '" title="에이전트끼리 주고받은 일 — 눌러서 ' + (open ? "접기" : "본문 보기") + '">' +
-      "⇄ <b>" + esc(nameOf(r.from)) + (to ? " → " + to : "") + "</b> · " + esc(clean(r.body).replace(/\s+/g, " ").slice(0, 60)) + " · " + st +
-      ' <span class="cnt">' + list.length + "개 · " + hhmm(last.ts) + (open ? " ▾" : " ▸") + "</span></button></div>";
+    return '<div class="flow"><button type="button"' + (open ? ' class="open"' : "") + ' data-flow="' + root + '" aria-expanded="' + open + '" title="에이전트끼리 주고받은 일 — 눌러서 ' + (open ? "접기" : "본문 보기") + '">' +
+      '<span class="tg">' + (open ? "▾ 펼침" : "▸ 접힘") + "</span>⇄ <b>" + esc(nameOf(r.from)) + (to ? " → " + to : "") + "</b> · " + esc(clean(r.body).replace(/\s+/g, " ").slice(0, 60)) + " · " + st +
+      ' <span class="cnt">' + list.length + "개 · " + hhmm(last.ts) + "</span></button></div>";
   };
   let lastDay = "";
   shown.forEach((m, i, arr) => {
     const dk = dayKey(m.ts);
     if (dk !== lastDay) { push("d" + dk, '<div class="day"><span>' + esc(dayLabel(m.ts)) + "</span></div>"); lastDay = dk; }
     if (m.flow) { push("f" + m.flow, flowLine(m.flow, m.list)); return; }
+    if (m.flowEnd) { push("fe" + m.flowEnd, '<div class="flow end"><button type="button" data-flow="' + m.flowEnd + '" title="이 흐름을 다시 한 줄로 접기">▴ 접기 (#' + m.flowEnd + " 흐름 끝)</button></div>"); return; }
     if (m.type === "system") { // "OO 퇴장 / 자리 비움" 은 눌러서 다시 불러오기 (recall.go)
       const one = (x) => {
         const rc = !DATA && /^.+? (퇴장|자리 비움)/.test(x.body || "");
@@ -1454,7 +1462,7 @@ function renderChat(scroll) {
     const canReply = !DATA && !room.closed_at && !mine && room.members.some((x) => x.agent === m.from && x.state === "in_room");
     const rp = canReply ? '<button type="button" class="rp" data-reply="' + m.seq + '" title="이 말에 답장 (' + esc(nameOf(m.from)) + '에게만)">↩ 답장</button>' : "";
     const meta = '<div class="meta">' + (unread ? '<span class="n">' + unread + "</span>" : "") + (lastInGroup ? "<span>" + hhmm(m.ts) + "</span>" : "") + rp + "</div>";
-    push("m" + m.seq, '<div class="m' + (mine ? " mine" : "") + (first ? " first" : "") + '" id="s' + m.seq + '" title="#' + m.seq + '">' +
+    push("m" + m.seq, '<div class="m' + (mine ? " mine" : "") + (first ? " first" : "") + (inFlow.has(m) ? " inflow" : "") + '" id="s' + m.seq + '" title="#' + m.seq + '">' +
       (first ? avatar(m) : '<div class="ava blank"></div>') + '<div class="col">' +
       (first && !mine ? '<div class="who" data-agent="' + esc(m.from) + '" title="' + FOCUS_HINT + '">' + senderLabel(m, bySeq) + "</div>" : "") +
       '<div class="line"><div class="bubble' + (note ? " note" + (noteOpen.has(m.seq) ? " open long" : "") : "") + (note ? '" data-note="' + m.seq : "") + '">' + inner + "</div>" + meta + "</div>" +
