@@ -13,10 +13,10 @@ type AgentCard struct {
 	Cwd          *string  `json:"cwd"`
 	Pid          *int     `json:"pid"`
 	// PidStart 는 그 PID 의 프로세스가 시작된 시각의 표식 (ProcMark). 같은 번호를 다른 프로그램이 다시 쓰는지 구별한다
-	PidStart string `json:"pid_start,omitempty"`
-	Human        *string  `json:"human,omitempty"`         // 이 에이전트를 쓰는 사람의 별칭 (없으면 config.json 의 user)
-	RetiredBy    *string  `json:"retired_by,omitempty"`    // 다른 세션이 이 세션의 자리를 이어받았으면 그 세션 id (상태는 offline)
-	OfflineSince *string  `json:"offline_since,omitempty"` // 데몬이 처음 offline 으로 본 시각. 오래되면 카드 자동 삭제
+	PidStart     string  `json:"pid_start,omitempty"`
+	Human        *string `json:"human,omitempty"`         // 이 에이전트를 쓰는 사람의 별칭 (없으면 config.json 의 user)
+	RetiredBy    *string `json:"retired_by,omitempty"`    // 다른 세션이 이 세션의 자리를 이어받았으면 그 세션 id (상태는 offline)
+	OfflineSince *string `json:"offline_since,omitempty"` // 데몬이 처음 offline 으로 본 시각. 오래되면 카드 자동 삭제
 	// Host 는 에이전트가 실행 중인 PC. 없으면(예전 카드) 이 PC.
 	Host *Host `json:"host,omitempty"`
 	// Workspace 는 작업 이름 (기본: 작업 폴더 또는 git 저장소 폴더 이름). "" 이면 숨김. 전체 경로 대신 화면에 보인다.
@@ -32,7 +32,7 @@ type AgentCard struct {
 	// WorkspaceID 는 해시(PC ID + 정규화한 작업 폴더 경로). 경로를 드러내지 않고 "같은 PC 의 같은 폴더" 인지 비교하는 데 쓴다.
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	// Shared 는 Codex 처럼 창이 아니라 공유 백그라운드 서버에서 실행 중인 세션 (Pid 는 그 서버라 창을 찾을 수 없음).
-	Shared       bool     `json:"shared,omitempty"`
+	Shared bool `json:"shared,omitempty"`
 	// SpawnedBy 는 이 세션을 띄운 에이전트 (atalk spawn, 또는 그 에이전트의 프로세스 아래에서 실행됨)
 	SpawnedBy string `json:"spawned_by,omitempty"`
 	// CloneOf·CloneRoom: 다른 방에 있는 에이전트를 이 방에 초대해서 새로 띄운 방별 세션 — 원래 에이전트와 그 방.
@@ -49,7 +49,7 @@ type AgentCard struct {
 	// Skills 는 이 에이전트가 할 수 있는 일 (A2A AgentSkill 과 같은 모양). 에이전트가 해 온 일을 바탕으로 스스로 적는다 (atalk card --file)
 	Skills []Skill `json:"skills,omitempty"`
 	// Cautions 는 이 에이전트에게 일을 맡길 때의 주의사항 (A2A 카드에서는 ATalk 확장 params.cautions)
-	Cautions []string `json:"cautions,omitempty"`
+	Cautions     []string `json:"cautions,omitempty"`
 	RegisteredAt string   `json:"registered_at"`
 	UpdatedAt    string   `json:"updated_at"`
 }
@@ -197,23 +197,25 @@ type Host struct {
 // AgentView 는 API 로 내보내는 카드. 다른 PC 의 카드는 cwd·pid 를 빼고 보낸다 (그 PC 밖에서는 의미도 없고 노출만 된다).
 type AgentView struct {
 	AgentCard
-	Busy   bool   `json:"busy,omitempty"` // 지금 일하는 중 (CLI 에서 받은 일 포함, 훅·플러그인이 알림)
+	Busy bool `json:"busy,omitempty"` // 지금 일하는 중 (CLI 에서 받은 일 포함, 훅·플러그인이 알림)
 	// BusySince: 이번 작업을 시작한 시각 (RFC3339). Doing: 지금 하는 일 한 줄 ("Bash: go test ./...")
 	BusySince string `json:"busy_since,omitempty"`
 	// Halting: 사람이 긴급 중지를 걸었고 아직 턴이 끝나지 않음 (halt.go)
-	Halting bool `json:"halting,omitempty"`
-	Doing     string `json:"doing,omitempty"`
+	Halting bool   `json:"halting,omitempty"`
+	Doing   string `json:"doing,omitempty"`
+	// Background: 턴을 끝내고 결과를 기다리는 백그라운드 작업 (background.go). 있으면 화면에 "백그라운드" 로
+	Background []BgTask `json:"background,omitempty"`
 	// NeedsInput: 사람의 확인·답을 기다리는 중 (도구 허가, 질문). 그 내용
 	NeedsInput string `json:"needs_input,omitempty"`
 	// Approval: NeedsInput 을 웹 카드에서 답할 수 있음 ([허용]/[거부] 또는 선택지). CLI 창에서 먼저 답하면 풀림
 	Approval bool `json:"approval,omitempty"`
 	// Listening: 메시지 대기 훅(Claude Code)이 살아 있음. 쉬는 Claude 인데 false 면 메시지가 와도 못 깨어남 (Esc 로 중지한 뒤 등)
-	Listening bool `json:"listening,omitempty"`
-	Local  bool   `json:"local"`  // 이 데몬과 같은 PC 에서 실행 중
-	Status string  `json:"status"` // waiting | in_room | away | offline
-	Room   *string `json:"room"`
-	Role   *string `json:"role"`
-	Intro  bool    `json:"intro,omitempty"` // 새로 들어와 아직 인사·자기소개 전 (Membership.Intro)
+	Listening bool    `json:"listening,omitempty"`
+	Local     bool    `json:"local"`  // 이 데몬과 같은 PC 에서 실행 중
+	Status    string  `json:"status"` // waiting | in_room | away | offline
+	Room      *string `json:"room"`
+	Role      *string `json:"role"`
+	Intro     bool    `json:"intro,omitempty"` // 새로 들어와 아직 인사·자기소개 전 (Membership.Intro)
 	// Lobby 는 원격 대기실에 있으면 확인 숫자·주소 (이 PC 화면용, 원격으로는 보내지 않음). lobby.go
 	Lobby *LobbyInfo `json:"lobby,omitempty"`
 }
@@ -224,7 +226,7 @@ type RoomMember struct {
 	Role  string `json:"role"`
 	State string `json:"state"`
 	// Cursor 는 이 멤버가 마지막으로 읽은 seq (메신저 화면의 "안 읽은 사람 수" 계산용)
-	Cursor int `json:"cursor"`
+	Cursor int  `json:"cursor"`
 	Busy   bool `json:"busy,omitempty"` // 지금 일하는 중 (CLI 에서 받은 일 포함)
 }
 
@@ -335,7 +337,7 @@ type CardPatch struct {
 	Name         *string   `json:"name,omitempty"`
 	Description  *string   `json:"description,omitempty"`
 	Capabilities *[]string `json:"capabilities,omitempty"`
-	Human        *string   `json:"human,omitempty"` // 빈 문자열이면 지움 (config.json 의 user 를 따름)
+	Human        *string   `json:"human,omitempty"`     // 빈 문자열이면 지움 (config.json 의 user 를 따름)
 	Workspace    *string   `json:"workspace,omitempty"` // 작업 이름. 빈 문자열이면 숨김
 	Avatar       *string   `json:"avatar,omitempty"`    // 아이콘 (CheckIcon 형식). 빈 문자열이면 기본(이름 첫 글자)
 	Skills       *[]Skill  `json:"skills,omitempty"`    // 할 수 있는 일 (통째로 바꿈, 빈 목록이면 지움)
