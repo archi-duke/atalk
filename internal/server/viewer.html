@@ -96,6 +96,8 @@
   .askcard .aa { font-size:12px; font-weight:600; color:var(--fg); margin-top:6px; }
   .askcard .af button.ok { background:#e8553b; border-color:#e8553b; color:#fff; font-weight:600; }
   .ask-t { color:#fff; border-radius:8px; padding:0 6px; font-weight:600; }
+  .prev.ask-p { color:var(--fg); }
+  .prev.ask-p .ask-t { font-size:11px; }
   .room-ico { width:44px; height:44px; border-radius:16px; background:var(--chat); display:grid; place-items:center; font-weight:700; color:var(--sys); flex:none; }
   .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:4px; vertical-align:middle; }
   .st-busy { background:#e08a1e; animation:pulse 1.2s ease-in-out infinite; }
@@ -979,7 +981,16 @@ function nestSpawned(items) {
   for (const x of items) walk(x, 0, seen); // 순환 등으로 빠진 것
   return out;
 }
+// 탭 제목: 답을 기다리는 질문이 있으면 다른 탭·창을 보고 있어도 알 수 있게 "(🙋2) ATalk"
+const BASE_TITLE = document.title;
+function askTitle() {
+  if (DATA) return;
+  const n = rooms.filter((x) => !x.closed_at).reduce((k, x) => k + x.members.filter((m) => m.state !== "away" && agents[m.agent]?.needs_input).length, 0);
+  const t = (n ? "(🙋" + n + ") " : "") + BASE_TITLE;
+  if (document.title !== t) document.title = t;
+}
 function renderSide() {
+  askTitle();
   if (tab === "agents") {
     const list = Object.values(agents).sort((p, q) => (p.status === "offline") - (q.status === "offline"));
     const offline = list.filter((x) => x.status === "offline");
@@ -1046,9 +1057,11 @@ function renderSide() {
     const working = !x.closed_at && x.members.some((m) => m.busy && m.state !== "away");
     const plain = (t) => clean(t).replace(/\*\*|__|~~|`/g, "").replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, ""); // 미리보기는 마크다운 기호를 걷어 낸다
     const prev = p ? (p.type === "system" ? clean(p.body) : (p.human ? p.human + "@" : "") + nameOf(p.from) + ": " + plain(p.body)) : "메시지 없음";
+    // 답을 기다리는 질문이 있으면 미리보기 자리에 그 질문을 (다른 방을 보고 있어도 눈에 띄게)
+    const askPrev = asking.length ? '<div class="prev ask-p" title="' + esc(asking.map((m) => m.name + " — " + agents[m.agent].needs_input).join(" / ")) + '"><span class="ask-t">🙋 확인 필요</span> ' + esc(asking[0].name + ": " + agents[asking[0].agent].needs_input) + (asking.length > 1 ? " 외 " + (asking.length - 1) : "") + "</div>" : "";
     return '<div class="row' + (x.room_id === selected ? " sel" : "") + '" data-r="' + esc(x.room_id) + '"><div class="ico-wrap"><div class="room-ico' + imgCls(x.icon) + (working ? " working" : "") + '"' + (working ? ' title="멤버가 작업 중"' : "") + '>' + icoInner(x.icon, x.title || x.room_id) + "</div>" + badge + "</div>" +
       '<div class="txt"><div class="top"><span class="title">' + esc(x.title || x.room_id) + ' <span class="when">' + x.members.length + "</span>" + (x.closed_at ? ' <span class="when">닫힘</span>' : "") +
-      '</span><span class="when">' + shortWhen(p?.ts) + '</span></div><div class="prev">' + esc(prev.split("\n")[0]) + "</div>" + cardPresence(x) + "</div></div>";
+      '</span><span class="when">' + shortWhen(p?.ts) + '</span></div>' + (askPrev || '<div class="prev">' + esc(prev.split("\n")[0]) + "</div>") + cardPresence(x) + "</div></div>";
   }).join("") || '<div class="empty">대화방 없음</div>';
   document.querySelectorAll(".row[data-r]").forEach((el) => (el.onclick = () => openRoom(el.dataset.r)));
 }

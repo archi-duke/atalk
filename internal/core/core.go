@@ -2421,9 +2421,11 @@ func (c *Atalk) appendMessage(r string, msg Message) Message {
 	}
 	c.st.AppendMessage(msg)
 	c.lastSeq[r] = msg.Seq
-	if msg.Human != "" { // 사람이 그 에이전트에게 말함 → atalk ask 질문은 답을 받은 것으로
+	if msg.Human != "" { // 사람이 그 에이전트에게 답함 → atalk ask 질문은 답을 받은 것으로
 		for _, a := range msg.To {
-			c.endAsk(a)
+			if c.answersAsk(a, r, msg) {
+				c.endAsk(a)
+			}
 		}
 	}
 	// 메시지 한도: 넘으면 가장 오래된 메시지부터 지워 늘 한도 개수만 남긴다 (선입선출)
@@ -3447,6 +3449,21 @@ func (c *Atalk) AnswerAsk(agent, answer string) error {
 		c.appendMessage(room, msg)
 		return nil
 	})
+}
+
+// answersAsk: 사람의 이 말이 그 에이전트의 질문에 대한 답인지. CLI 창에 직접 친 말(에이전트가 그대로 읽음)과
+// 질문 카드에 답장한 말(웹의 답 버튼 포함)만 답으로 본다. 웹에서 따로 보낸 말("진행 상황 보고해" 등)로는 질문이 닫히지 않는다.
+// 카드 번호를 모르면(데몬을 다시 띄움 등) 예전처럼 사람의 말을 답으로 본다.
+func (c *Atalk) answersAsk(agent, r string, msg Message) bool {
+	if msg.Echo {
+		return true
+	}
+	v, ok := c.askSeq[agent]
+	if !ok || v[0] != r {
+		return true
+	}
+	seq, _ := v[1].(int)
+	return seq == 0 || (msg.ReplyTo != nil && *msg.ReplyTo == seq)
 }
 
 // endAsk 는 질문을 끝낸다 (답을 받음). guard 안에서 부른다.
