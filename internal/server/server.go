@@ -59,6 +59,7 @@ type Server struct {
 	relayClients relayClients                // 중계 (relay.go)
 	codex        CodexWaker                  // Codex 깨우기 (codex_watch.go)
 	revive       claudeReviver               // 대기가 끊긴 Claude 되살리기 (claude_revive.go)
+	login        loginState                  // Claude 로그인 만료 → 로그인 창 한 번, 로그인 뒤 멈춘 세션 다시 열기 (login.go)
 	prompts      promptWatch                 // 이 PC 화면의 방화벽·관리자 권한 확인 창 알림 (os_prompts.go)
 	gcfg         atomic.Pointer[googleCache] // 구글 로그인 설정 (webgoogle.go, 파일에서 한 번 읽어 둠)
 	webUsers     webUserState                // 웹 사용자 명단 (webusers.go)
@@ -433,6 +434,21 @@ func (s *Server) routes() http.Handler {
 		return map[string]any{}, c.Activate(r.PathValue("id"))
 	})
 	// 작업 중 표시: {busy} — 훅(Claude)·플러그인(opencode)이 일을 시작·끝낼 때
+	// Claude 로그인 만료 (login.go): 훅이 이 PC 의 데몬에 로그인 창을 부탁 · login-run 이 끝났음을 알림. 원격 포트에는 없다
+	h("POST /login/open", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		opened, err := s.openLogin()
+		return map[string]any{"opened": opened}, err
+	})
+	h("POST /login/done", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct {
+			OK bool `json:"ok"`
+		}
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		s.loginDone(b.OK)
+		return map[string]any{}, nil
+	})
 	h("POST /agents/{id}/activity", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
 			Busy  bool   `json:"busy"`

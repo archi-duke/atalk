@@ -46,6 +46,8 @@ type Input struct {
 	ToolInput json.RawMessage `json:"tool_input"`
 	// PostToolUse: 도구 결과 (백그라운드 작업 번호를 찾는 데 쓴다, background.go)
 	ToolResponse json.RawMessage `json:"tool_response"`
+	// StopFailure: API 오류의 종류 (authentication_failed = 로그인 만료, rate_limit, server_error …)
+	Error string `json:"error"`
 }
 
 // Run 은 stdin 에서 훅 입력을 읽고 stdout 에 훅 출력을 쓴다.
@@ -164,6 +166,10 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		refreshLocalPid(c, kind, in)
 		if healthy {
 			out = prompt(c, kind, in)
+		}
+	case "stop-failure": // StopFailure: API 오류로 턴이 끝남 (Stop 대신). 작업 중 표시를 풀고, 로그인 만료면 알림 + 로그인 창 (login.go)
+		if healthy {
+			stopFailure(c, id, in)
 		}
 	case "session-end":
 		echoTurnEnd(c, id, in) // Esc 로 중단한 턴의 남은 문장

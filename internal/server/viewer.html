@@ -1063,7 +1063,7 @@ function renderSide() {
     const plain = (t) => clean(t).replace(/\*\*|__|~~|`/g, "").replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, ""); // 미리보기는 마크다운 기호를 걷어 낸다
     const prev = p ? (p.type === "system" ? clean(p.body) : (p.human ? p.human + "@" : "") + nameOf(p.from) + ": " + plain(p.body)) : "메시지 없음";
     // 답을 기다리는 질문이 있으면 미리보기 자리에 그 질문을 (다른 방을 보고 있어도 눈에 띄게)
-    const askPrev = asking.length ? '<div class="prev ask-p" title="' + esc(asking.map((m) => m.name + " — " + agents[m.agent].needs_input).join(" / ")) + '"><span class="ask-t">🙋 확인 필요</span> ' + esc(asking[0].name + ": " + agents[asking[0].agent].needs_input) + (asking.length > 1 ? " 외 " + (asking.length - 1) : "") + "</div>" : "";
+    const askPrev = asking.length ? '<div class="prev ask-p" title="' + esc(asking.map((m) => m.name + " — " + agents[m.agent].needs_input).join(" / ")) + '"><span class="ask-t">' + (agents[asking[0].agent].needs_input.startsWith("🔑") ? "🔑 로그인 필요" : "🙋 확인 필요") + "</span> " + esc(asking[0].name + ": " + agents[asking[0].agent].needs_input) + (asking.length > 1 ? " 외 " + (asking.length - 1) : "") + "</div>" : "";
     return '<div class="row' + (x.room_id === selected ? " sel" : "") + '" data-r="' + esc(x.room_id) + '"><div class="ico-wrap"><div class="room-ico' + imgCls(x.icon) + (working ? " working" : "") + '"' + (working ? ' title="' + workTitle + '"' : "") + '>' + icoInner(x.icon, x.title || x.room_id) + "</div>" + badge + "</div>" +
       '<div class="txt"><div class="top"><span class="title">' + esc(x.title || x.room_id) + ' <span class="when">' + x.members.length + "</span>" + (x.closed_at ? ' <span class="when">닫힘</span>' : "") +
       '</span><span class="when">' + shortWhen(p?.ts) + '</span></div>' + (askPrev || '<div class="prev">' + esc(prev.split("\n")[0]) + "</div>") + cardPresence(x) + "</div></div>";
@@ -1823,6 +1823,7 @@ function agentStatus(a, m) {
   const busy = m ? !!m.busy : !!a?.busy;
   if (status === "offline") return { cls: "off", text: "오프라인", title: "세션이 꺼져 있음" };
   if (status === "away") return { cls: "off", text: "자리 비움", title: "에이전트가 꺼져 있음 (돌아오면 이 방으로 복귀)" };
+  if (a?.needs_input?.startsWith("🔑")) return { cls: "busy", text: "🔑 로그인 필요", title: a.needs_input };
   if (a?.needs_input) return { cls: "busy", text: "🙋 확인 필요", title: "사용자 확인 필요: " + a.needs_input + " (에이전트 창(CLI)에서 답하세요)" };
   if (busy) return { cls: "busy", text: "작업 중", title: "일하는 중 (CLI 에서 받은 일 포함)" };
   const noRoom = status === "waiting" ? " · 방 없음" : "";

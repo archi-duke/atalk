@@ -258,7 +258,7 @@ func main() {
 	at := args{pos: rest, flags: a.flags}
 	switch cmd {
 	case "server", "auth-server", "mcp", "hook", "daemon", "autostart", "install", "uninstall":
-	case "remote", "connect":
+	case "remote", "connect", "login-run":
 		check(daemon.Ensure(lc))
 	default:
 		check(daemon.Ensure(c)) // 데몬이 없으면 백그라운드로 띄운다 (원격이면 연결만 확인)
@@ -458,6 +458,9 @@ func main() {
 			fmt.Println(err)
 			os.Exit(1)
 		}
+
+	case "login-run": // 도우미: Claude 로그인 만료 때 데몬이 새 터미널 창에서 실행 (claude auth login → 끝나면 데몬에 알림)
+		runLoginRun(lc)
 
 	case "whoami":
 		id := me()

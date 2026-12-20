@@ -190,6 +190,7 @@ var hookEvents = []struct {
 	{"Stop", "stop", false, false, ""},
 	{"Stop", "wait", true, true, ""}, // 응답을 마칠 때마다 다시 대기: 메시지가 오면 깨움 (Monitor listen 대신 — 기다리는 동안 토큰을 쓰지 않음)
 	{"SessionEnd", "session-end", false, false, ""},
+	{"StopFailure", "stop-failure", true, false, ""}, // API 오류로 턴이 끝남 → 작업 중 표시를 풀고, 로그인 만료면 알림 + 로그인 창 (hook/login.go)
 	{"UserPromptSubmit", "prompt", false, false, ""},
 	{"Notification", "notify", true, false, ""},                   // 사람의 확인이 필요함(도구 허가·질문) → 대화방에 알리고 "확인 필요" 표시
 	{"PreToolUse", "pre", true, false, ""},                        // 사용자에게 묻는 질문 → 대화방에 질문 내용

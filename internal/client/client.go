@@ -247,6 +247,20 @@ func (c *Client) Activity(id string, busy bool) error {
 	return c.call("POST", "/agents/"+esc(id)+"/activity", map[string]any{"busy": busy}, nil, 0)
 }
 
+// OpenLogin 은 이 PC 의 데몬에 Claude 로그인 창을 부탁한다. 이미 띄워 둔 창이 있으면 opened=false.
+func (c *Client) OpenLogin() (opened bool, err error) {
+	var out struct {
+		Opened bool `json:"opened"`
+	}
+	err = c.call("POST", "/login/open", map[string]any{}, &out, 0)
+	return out.Opened, err
+}
+
+// LoginDone 은 로그인 창(atalk login-run)이 끝났음을 알린다.
+func (c *Client) LoginDone(ok bool) error {
+	return c.call("POST", "/login/done", map[string]any{"ok": ok}, nil, 0)
+}
+
 // BgStart 는 백그라운드로 걸어 둔 작업을 알린다. BgDone 은 끝난 작업(all 이면 전부)을 지운다.
 func (c *Client) BgStart(id, task, text string) error {
 	return c.call("POST", "/agents/"+esc(id)+"/background", map[string]any{"start": map[string]any{"id": task, "text": text}}, nil, 0)

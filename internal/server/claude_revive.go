@@ -81,9 +81,29 @@ func claudeTranscript(sessionID string) string {
 // 도구 호출·도구 결과·사람 입력으로 끝나 있으면 아직 일하는 중이다. at 은 그 마지막 주고받음의 시각 (없으면 0).
 // 파일 수정 시각은 쓰지 않는다: Claude 는 쉬는 중에도 요약(away_summary) 같은 항목을 덧붙인다.
 func turnEnded(path string) (ended bool, at time.Time) {
+	e, ok := lastTurn(path)
+	if !ok {
+		return false, e.at
+	}
+	if e.Type == "assistant" {
+		return !strings.Contains(e.content, `"tool_use"`), e.at
+	}
+	return strings.Contains(e.content, "[Request interrupted by user"), e.at
+}
+
+// turnEntry 는 대화 기록의 마지막 주고받음 (사람 입력·도구 결과 또는 응답) 한 줄.
+type turnEntry struct {
+	Type    string
+	Error   string // API 오류로 끝난 응답이면 그 종류 (authentication_failed = 로그인 만료)
+	content string
+	at      time.Time
+}
+
+// lastTurn 은 대화 기록에서 마지막 주고받음을 찾는다 (요약·메타·기록 전용 항목은 건너뜀).
+func lastTurn(path string) (out turnEntry, found bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return false, at
+		return out, false
 	}
 	defer f.Close()
 	const tail = 512 << 10
@@ -95,6 +115,7 @@ func turnEnded(path string) (ended bool, at time.Time) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		var e struct {
 			Type    string `json:"type"`
+			Error   string `json:"error"`
 			TS      string `json:"timestamp"`
 			IsMeta  bool   `json:"isMeta"`
 			Compact bool   `json:"isCompactSummary"`         // 대화 요약 (턴이 아님)
@@ -106,14 +127,16 @@ func turnEnded(path string) (ended bool, at time.Time) {
 		if json.Unmarshal([]byte(lines[i]), &e) != nil || e.IsMeta || e.Compact || e.Only || (e.Type != "user" && e.Type != "assistant") {
 			continue
 		}
-		c := string(e.Message.Content)
-		at, _ = time.Parse(time.RFC3339Nano, e.TS)
-		if e.Type == "assistant" {
-			return !strings.Contains(c, `"tool_use"`), at
-		}
-		return strings.Contains(c, "[Request interrupted by user"), at
+		at, _ := time.Parse(time.RFC3339Nano, e.TS)
+		return turnEntry{Type: e.Type, Error: e.Error, content: string(e.Message.Content), at: at}, true
 	}
-	return false, at
+	return out, false
+}
+
+// loginStalled 는 이 세션이 로그인 만료로 멈춰 있는지: 마지막 주고받음이 authentication_failed 로 끝난 응답. at 은 그 시각.
+func loginStalled(path string) (bool, time.Time) {
+	e, ok := lastTurn(path)
+	return ok && e.Type == "assistant" && e.Error == "authentication_failed", e.at
 }
 
 // reviveClaude 는 이 PC 의 Claude Code 에이전트 중 🔕 인데 메시지가 온 세션을 되살린다 (watchLobbies 가 3초마다 부름).
@@ -130,6 +153,9 @@ func (s *Server) reviveClaude() {
 		wins := sessionWindows(v, all)
 		if len(wins) == 0 {
 			continue // 이 세션의 창이 없음 (꺼졌으면 웹의 깨우기로)
+		}
+		if s.resumeAfterLogin(v, wins) {
+			continue // 로그인 만료로 멈춘 세션: 로그인을 마쳤으면 다시 열고, 아니면 되살려도 또 실패하므로 기다린다 (login.go)
 		}
 		if !slices.ContainsFunc(wins, func(w claudeSession) bool { return v.Pid != nil && w.PID == *v.Pid && v.PidStart == core.ProcMark(w.PID) }) {
 			if s.Core.SetPid(v.ID, wins[0].PID) == nil { // 카드의 PID 가 예전 것 → 진짜 창의 것으로
@@ -219,23 +245,11 @@ func (r *claudeReviver) check(c *client.Client, v core.AgentView, wins []claudeS
 	if time.Since(at) < reviveQuiet {
 		return false, nil // 최근에 대화가 있었음 — 사람이 그 창을 쓰는 중일 수 있다
 	}
-	for _, w := range wins {
-		n := strings.ToLower(procs.Name(w.PID))
-		if n != "" && !strings.Contains(n, "claude") && !strings.Contains(n, "node") {
-			return false, nil // Claude 가 아님
-		}
-		if w.Status == "busy" || (w.Entrypoint != "" && w.Entrypoint != "cli") {
-			return false, nil // 일하는 중이거나, 터미널 창이 아님 (데스크톱 앱 등은 닫지 않는다)
-		}
-	}
-	if st, err := os.Stat(*v.Cwd); err != nil || !st.IsDir() {
+	if !reopenable(v, wins) {
 		return false, nil
 	}
 	r.last[v.ID] = time.Now()
-	if err := closeWindows(wins); err != nil { // 예전 창은 닫는다 (Claude 만 끄면 빈 셸 창이 남음)
-		return false, err
-	}
-	if err := procs.LaunchTerminal(*v.Cwd, []string{"claude", "--resume", v.SessionID, revivePrompt}); err != nil {
+	if err := reopen(v, wins, revivePrompt); err != nil {
 		return false, err
 	}
 	for _, i := range invites {
@@ -256,4 +270,30 @@ func oldInvites(c *client.Client, id string) (out []core.PendingInvite) {
 		}
 	}
 	return out
+}
+
+// reopenable 은 그 세션의 창을 닫고 다시 열어도 되는지: Claude 의 터미널 창이고 일하는 중이 아니며 작업 폴더가 있음.
+func reopenable(v core.AgentView, wins []claudeSession) bool {
+	for _, w := range wins {
+		n := strings.ToLower(procs.Name(w.PID))
+		if n != "" && !strings.Contains(n, "claude") && !strings.Contains(n, "node") {
+			return false // Claude 가 아님
+		}
+		if w.Status == "busy" || (w.Entrypoint != "" && w.Entrypoint != "cli") {
+			return false // 일하는 중이거나, 터미널 창이 아님 (데스크톱 앱 등은 닫지 않는다)
+		}
+	}
+	if v.Cwd == nil {
+		return false
+	}
+	st, err := os.Stat(*v.Cwd)
+	return err == nil && st.IsDir()
+}
+
+// reopen 은 예전 창을 닫고(Claude 만 끄면 빈 셸 창이 남음) 새 터미널 창에서 같은 세션을 이어서 연다. prompt 는 따옴표·줄바꿈 없는 고정 글.
+func reopen(v core.AgentView, wins []claudeSession, prompt string) error {
+	if err := closeWindows(wins); err != nil {
+		return err
+	}
+	return procs.LaunchTerminal(*v.Cwd, []string{"claude", "--resume", v.SessionID, prompt})
 }
