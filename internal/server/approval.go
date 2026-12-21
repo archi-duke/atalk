@@ -7,6 +7,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,10 +25,29 @@ type approvalAnswer struct {
 type approvals struct {
 	mu sync.Mutex
 	m  map[string]chan approvalAnswer // 에이전트 → 답을 받을 통로 (한 에이전트에 하나)
+	q  map[string]bool                // 그 요청이 선택 질문(AskUserQuestion)인가 — 카드에 단 답장을 답으로 받음
+}
+
+// answerByReply: 사람이 확인 카드에 답장함 (core.OnCardReply). 그 에이전트가 선택 질문 창으로 기다리면 답장 내용을 답으로 돌려준다
+// (선택지에 없는 글도 그대로 — Claude Code 는 "기타" 답처럼 받는다). 도구 실행 허가 창은 [허용]/[거부] 로만 답한다.
+func (s *Server) answerByReply(agent, answer string) {
+	answer = strings.TrimSpace(answer)
+	s.approvals.mu.Lock()
+	ch, ok := s.approvals.m[agent]
+	q := s.approvals.q[agent]
+	s.approvals.mu.Unlock()
+	if !ok || !q || answer == "" {
+		return
+	}
+	select {
+	case ch <- approvalAnswer{allow: true, answer: answer}:
+	default:
+	}
 }
 
 func (s *Server) approvalRoutes(h func(string, handler)) {
 	c := s.Core
+	c.OnCardReply(s.answerByReply)
 	// 확인 요청 (훅이 부름): 웹 카드의 답, CLI 에서 먼저 답함, 시간 초과 중 먼저 오는 것으로 끝난다
 	h("POST /approval", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
@@ -47,6 +67,10 @@ func (s *Server) approvalRoutes(h func(string, handler)) {
 		if s.approvals.m == nil {
 			s.approvals.m = map[string]chan approvalAnswer{}
 		}
+		if s.approvals.q == nil {
+			s.approvals.q = map[string]bool{}
+		}
+		s.approvals.q[id] = b.Question
 		s.approvals.m[id] = ch // 앞선 요청이 남아 있었으면 그쪽은 아래 확인(표시 풀림)이나 시간 초과로 끝난다
 		s.approvals.mu.Unlock()
 		_ = c.SetNeedInput(id, b.Text)
@@ -55,6 +79,7 @@ func (s *Server) approvalRoutes(h func(string, handler)) {
 			s.approvals.mu.Lock()
 			if s.approvals.m[id] == ch {
 				delete(s.approvals.m, id)
+				delete(s.approvals.q, id)
 				c.SetApproval(id, false)
 			}
 			s.approvals.mu.Unlock()

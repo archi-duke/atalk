@@ -64,6 +64,7 @@ type Atalk struct {
 	needInput map[string]string          // 사람의 확인을 기다리는 에이전트 → 내용 (메모리에만)
 	approvals map[string]bool            // 웹에서 [허용]/[거부]로 답할 수 있는 허가 요청이 있는 에이전트 (헤드리스, 메모리에만)
 	askSeq    map[string][2]any          // 에이전트 → 마지막 확인 카드의 방·번호 (답을 카드에 남길 때)
+	onCardReply func(agent, answer string) // 사람이 확인 카드에 답장함 → 기다리는 선택 질문 창에 그 답을 (server, OnCardReply)
 	askChoice map[string]bool            // 선택지가 있는 질문 (답 버튼·카드에 답장·CLI 입력으로만 닫힘, answersAsk)
 	asking    map[string]bool            // atalk ask 로 질문하고 답을 기다리는 에이전트 (일을 이어 가도 확인 필요 표시를 풀지 않음)
 	hold      map[string]bool            // 시스템 확인 창 알림: 일을 이어 가도 풀지 않고, 창이 닫혀 데몬이 풀 때까지 둔다 (server/os_prompts.go)
@@ -2444,6 +2445,9 @@ func (c *Atalk) appendMessage(r string, msg Message) Message {
 			if c.answersAsk(a, r, msg) {
 				c.endAsk(a)
 			}
+			if c.onCardReply != nil && !msg.Echo && c.repliesToCard(a, r, msg) {
+				c.onCardReply(a, msg.Body)
+			}
 		}
 	}
 	// 메시지 한도: 넘으면 가장 오래된 메시지부터 지워 늘 한도 개수만 남긴다 (선입선출)
@@ -2586,6 +2590,9 @@ func (c *Atalk) busyAckLocked(r string, msg Message) {
 		}
 		if c.busyAcked[t][msg.From] {
 			continue
+		}
+		if msg.Human != "" && c.repliesToCard(t, r, msg) {
+			continue // 확인 카드에 단 사람의 답: 기다리던 답이라 "마치는 대로 처리" 가 아님
 		}
 		if c.busyAcked == nil {
 			c.busyAcked = map[string]map[string]bool{}
@@ -3487,6 +3494,20 @@ func (c *Atalk) answersAsk(agent, r string, msg Message) bool {
 	}
 	seq, _ := v[1].(int)
 	return seq == 0 || (msg.ReplyTo != nil && *msg.ReplyTo == seq)
+}
+
+// OnCardReply 는 사람이 에이전트의 확인 카드(🙋)에 답장했을 때 부를 함수를 정한다 (guard 안에서 불림 — 막히지 않게).
+// 서버는 그 에이전트가 CLI 의 선택 질문 창(AskUserQuestion)으로 기다리면 답장 내용을 그 창의 답으로 돌려준다.
+func (c *Atalk) OnCardReply(f func(agent, answer string)) { c.onCardReply = f }
+
+// repliesToCard: msg 가 그 에이전트의 마지막 확인 카드에 단 답장인가. guard 안에서 부른다.
+func (c *Atalk) repliesToCard(agent, r string, msg Message) bool {
+	v, ok := c.askSeq[agent]
+	if !ok || v[0] != r || msg.ReplyTo == nil {
+		return false
+	}
+	seq, _ := v[1].(int)
+	return seq > 0 && *msg.ReplyTo == seq
 }
 
 // endAsk 는 질문을 끝낸다 (답을 받음). guard 안에서 부른다.
