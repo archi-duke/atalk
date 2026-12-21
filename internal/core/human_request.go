@@ -19,8 +19,8 @@ var humanReqSkip = regexp.MustCompile(`(라고|하고)\s*(했|하셨|하셔서|�
 // quoted: 따옴표 안은 예로 든 말이라 보지 않는다 (밖의 "…라고 해 주시면" 은 그대로 남음).
 var quoted = regexp.MustCompile("\"[^\"\n]*\"|“[^”\n]*”|'[^'\n]*'|「[^」\n]*」")
 
-// condBefore: 부탁 앞에 조건이 붙으면 ("안 되면 알려 주세요", "그대로면 새로고침해 주세요") 지금 할 일이 아니다. "하려면 …" 은 할 일로 본다.
-var condBefore = regexp.MustCompile(`([^려]면,?|때는|때에는|경우에는|경우)\s`)
+// condBefore: 부탁 앞에 조건이 붙으면 ("안 되면 알려 주세요", "그대로면 새로고침해 주세요", "필요하실 때 말씀 주세요") 지금 할 일이 아니다. "하려면 …" 은 할 일로 본다.
+var condBefore = regexp.MustCompile(`([^려]면,?|때(는|에는|에)?,?|경우(에는|에)?,?)\s`)
 
 var sentenceEnd = regexp.MustCompile(`[.!?。？]\s+|\n+`)
 
