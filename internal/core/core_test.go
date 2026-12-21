@@ -697,6 +697,12 @@ func TestSettingsConfig(t *testing.T) {
 	if r := ok(c.SetRoomLimit("r2", 20)); r.Policy.MaxMessages != 20 {
 		t.Fatal("한도 변경")
 	}
+	if _, err := c.SetRoomLimit("r2", MaxStoredMessages+1); err == nil {
+		t.Fatal("보관 한도는 최대 1000")
+	}
+	if _, err := c.SetConfig(Config{DefaultMaxMessages: i(MaxStoredMessages + 1)}); err == nil {
+		t.Fatal("기본값도 최대 1000")
+	}
 	_, err = c.SetRoomLimit("r2", 5)
 	nok(t, err, "10")
 	// 휴지통 보관 기간

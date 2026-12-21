@@ -314,10 +314,14 @@ func normalizeRoom(r *Room) {
 	if r.Requests == nil {
 		r.Requests = []JoinRequest{}
 	}
-	if r.Policy.MaxMessages == 0 {
-		r.Policy.MaxMessages = 1000
+	if r.Policy.MaxMessages == 0 || r.Policy.MaxMessages > MaxStoredMessages {
+		r.Policy.MaxMessages = MaxStoredMessages
 	}
 }
+
+// MaxStoredMessages 는 방마다 DB 에 보관할 수 있는 메시지 수의 최대값 (방 한도·기본값 모두 10 ~ 이 값).
+// 웹 화면은 보관 개수와 상관없이 최근 100개부터 보여 주고, 위로 올리면 100개씩 더 불러온다.
+const MaxStoredMessages = 1000
 
 // reconcile: 카드/방이 없는 연결 제거, 방장 없는 방 정리.
 func (c *Atalk) reconcile() {
@@ -1395,8 +1399,11 @@ func (c *Atalk) CreateRoomWith(agent, roomID, title, description string, maxMess
 		if title == "" {
 			title = roomID
 		}
+		if maxMessages > MaxStoredMessages {
+			maxMessages = MaxStoredMessages
+		}
 		if maxMessages <= 0 {
-			maxMessages = 1000
+			maxMessages = MaxStoredMessages
 			if cfg := c.readConfig(); cfg.DefaultMaxMessages != nil {
 				maxMessages = *cfg.DefaultMaxMessages
 			}
@@ -1461,8 +1468,8 @@ func (c *Atalk) SetRoomLimit(r string, n int) (v RoomView, err error) {
 		if err != nil {
 			return err
 		}
-		if n < 10 || n > 1000000 {
-			return bad("invalid_limit", "메시지 한도는 10 ~ 1000000")
+		if n < 10 || n > MaxStoredMessages {
+			return bad("invalid_limit", "메시지 한도는 10 ~ %d", MaxStoredMessages)
 		}
 		if room.Policy.MaxMessages != n {
 			room.Policy.MaxMessages = n
@@ -3100,8 +3107,8 @@ func (c *Atalk) SetConfig(in Config) (cfg Config, err error) {
 		if in.SpawnTTLHours != nil && (*in.SpawnTTLHours < 0 || *in.SpawnTTLHours > 24*3650) {
 			return bad("invalid_ttl", "spawn_ttl_hours 는 0(지우지 않음) ~ 87600 시간")
 		}
-		if in.DefaultMaxMessages != nil && (*in.DefaultMaxMessages < 10 || *in.DefaultMaxMessages > 1000000) {
-			return bad("invalid_limit", "default_max_messages 는 10 ~ 1000000")
+		if in.DefaultMaxMessages != nil && (*in.DefaultMaxMessages < 10 || *in.DefaultMaxMessages > MaxStoredMessages) {
+			return bad("invalid_limit", "default_max_messages 는 10 ~ %d", MaxStoredMessages)
 		}
 		if in.TrashRetentionDays != nil && (*in.TrashRetentionDays < 0 || *in.TrashRetentionDays > 3650) {
 			return bad("invalid_trash", "trash_retention_days 는 0(비우지 않음) ~ 3650 일")
