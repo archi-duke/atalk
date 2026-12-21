@@ -699,6 +699,10 @@ func (s *Server) routes() http.Handler {
 		return map[string]any{"message": msg}, err
 	})
 	h("GET /rooms/{r}/messages", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if r.URL.Query().Has("before") { // 최근 것부터 나눠 받기: before 번호 앞의 마지막 limit 개 (0 이면 가장 최근)
+			msgs, err := c.ReadMessagesBefore(r.PathValue("r"), intQ(r, "before", 0), intQ(r, "limit", 200))
+			return map[string]any{"messages": msgs}, err
+		}
 		msgs, err := c.ReadMessages(r.PathValue("r"), intQ(r, "after", 0), intQ(r, "limit", 200))
 		return map[string]any{"messages": msgs}, err
 	})
@@ -718,6 +722,15 @@ func (s *Server) routes() http.Handler {
 	})
 	h("GET /rooms/{r}/logs", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		logs, err := c.ReadLogs(r.PathValue("r"), r.URL.Query().Get("agent"))
+		if after, before := intQ(r, "after", 0), intQ(r, "before", 0); err == nil && (after > 0 || before > 0) { // 받아 둔 메시지 범위의 기록만
+			out := logs[:0]
+			for _, e := range logs {
+				if e.Seq > after && (before <= 0 || e.Seq < before) {
+					out = append(out, e)
+				}
+			}
+			logs = out
+		}
 		return map[string]any{"logs": logs}, err
 	})
 	h("POST /rooms/{r}/logs", func(w http.ResponseWriter, r *http.Request) (any, error) {
