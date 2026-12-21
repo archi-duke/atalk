@@ -3110,6 +3110,9 @@ func (c *Atalk) SetConfig(in Config) (cfg Config, err error) {
 		if in.DefaultMaxMessages != nil && (*in.DefaultMaxMessages < 10 || *in.DefaultMaxMessages > MaxStoredMessages) {
 			return bad("invalid_limit", "default_max_messages 는 10 ~ %d", MaxStoredMessages)
 		}
+		if in.PageSize != nil && (*in.PageSize < 10 || *in.PageSize > MaxStoredMessages) {
+			return bad("invalid_page_size", "page_size(보기 단위)는 10 ~ %d", MaxStoredMessages)
+		}
 		if in.TrashRetentionDays != nil && (*in.TrashRetentionDays < 0 || *in.TrashRetentionDays > 3650) {
 			return bad("invalid_trash", "trash_retention_days 는 0(비우지 않음) ~ 3650 일")
 		}
