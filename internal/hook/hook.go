@@ -53,6 +53,9 @@ type Input struct {
 // Run 은 stdin 에서 훅 입력을 읽고 stdout 에 훅 출력을 쓴다.
 func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 	defer func() { _ = recover() }() // 어떤 경우에도 세션을 깨지 않는다
+	if os.Getenv("ATALK_NOHOOK") == "1" { // 데몬이 부른 보조 실행 (요약 등) — 에이전트로 등록하지 않는다
+		return
+	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		return

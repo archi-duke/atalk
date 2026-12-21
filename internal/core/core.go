@@ -3113,6 +3113,11 @@ func (c *Atalk) SetConfig(in Config) (cfg Config, err error) {
 		if in.PageSize != nil && (*in.PageSize < 10 || *in.PageSize > MaxStoredMessages) {
 			return bad("invalid_page_size", "page_size(보기 단위)는 10 ~ %d", MaxStoredMessages)
 		}
+		for k, m := range in.SummaryModels {
+			if (k != "claude-code" && k != "codex" && k != "opencode") || !summaryModelRe.MatchString(m) {
+				return bad("invalid_summary_model", "summary_models 는 claude-code · codex · opencode 별 모델 이름 (영문·숫자·._:/@- , 100자 이하)")
+			}
+		}
 		if in.TrashRetentionDays != nil && (*in.TrashRetentionDays < 0 || *in.TrashRetentionDays > 3650) {
 			return bad("invalid_trash", "trash_retention_days 는 0(비우지 않음) ~ 3650 일")
 		}

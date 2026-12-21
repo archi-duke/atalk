@@ -65,6 +65,7 @@ type Server struct {
 	webUsers     webUserState                // 웹 사용자 명단 (webusers.go)
 	headless     headlessRunner              // 창 없이 도는 에이전트 (headless.go)
 	approvals    approvals                   // 헤드리스 허가 요청 (approval.go)
+	summary      summarizer                  // 간단히 보기 요약 (summary.go)
 }
 
 func New(opts Options) (*Server, error) {
@@ -241,6 +242,7 @@ func (s *Server) routes() http.Handler {
 	s.adminRoutes(h)
 	s.remoteAdminRoutes(h)
 	s.approvalRoutes(h)
+	h("POST /rooms/{r}/summaries", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.summaries(r) })
 	h("GET /names", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		names, err := c.Names()
 		return map[string]any{"names": names}, err
