@@ -137,3 +137,46 @@ func TestHTTPFlow(t *testing.T) {
 		t.Fatal("viewer")
 	}
 }
+
+// 자기 사람에게 보낸 답에 부탁하는 문장이 있으면 질문 카드, 다른 에이전트에게 보낸 것·이미 카드가 있으면 그대로
+func TestAskIfRequest(t *testing.T) {
+	srv, err := New(Options{Root: t.TempDir(), Addr: "127.0.0.1:0", MachineID: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	c := srv.Core
+	ra, _ := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: "a"})
+	rb, _ := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: "b"})
+	a, b := ra.Agent.ID, rb.Agent.ID
+	if _, err := c.CreateRoom(a, "r", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Invite(a, "r", b); err != nil {
+		t.Fatal(err)
+	}
+	post := func(from string, to []string, body string) {
+		m, err := c.Post(from, "r", core.PostInput{Type: "result", To: to, Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		askIfRequest(c, m)
+	}
+	needs := func(id string) string { v, _ := c.GetAgent(id); return v.NeedsInput }
+	post(a, []string{a}, "끝났습니다. 반영했습니다.")
+	if needs(a) != "" {
+		t.Fatal("부탁이 없으면 카드 없음")
+	}
+	post(a, []string{b}, "리뷰해 주세요.")
+	if needs(a) != "" {
+		t.Fatal("다른 에이전트에게 한 부탁은 사람 카드가 아님")
+	}
+	post(a, []string{a}, "PR 올렸습니다.\n머지·반영은 말씀 주시면 하겠습니다.")
+	if q := needs(a); q != "머지·반영은 말씀 주시면 하겠습니다." {
+		t.Fatalf("카드: %q", q)
+	}
+	post(a, []string{a}, "다른 것도 정해 주세요.")
+	if q := needs(a); q != "머지·반영은 말씀 주시면 하겠습니다." {
+		t.Fatalf("이미 카드가 있으면 그대로: %q", q)
+	}
+}
