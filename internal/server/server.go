@@ -711,6 +711,9 @@ func (s *Server) routes() http.Handler {
 			return nil, err
 		}
 		msg, err := c.Post(b.Agent, r.PathValue("r"), b.PostInput)
+		if err == nil {
+			askIfRequest(c, msg)
+		}
 		return map[string]any{"message": msg}, err
 	})
 	h("GET /rooms/{r}/logs", func(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -970,4 +973,20 @@ func writeJSON(w http.ResponseWriter, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
+}
+
+// askIfRequest: 에이전트가 자기 사람에게 보낸 답(--to 자기)에 사람이 할 일·결정을 부탁하는 문장이 있으면 질문 카드(🙋)를 올린다.
+// atalk ask 없이 "…라고 해 주시면 됩니다", "머지는 말씀 주시면 하겠습니다" 처럼 글로만 부탁하면 사람이 놓치기 때문 (턴을 이어 가도 카드는 남음).
+func askIfRequest(c *core.Atalk, m core.Message) {
+	if m.Echo || m.Human != "" || (m.Type != "result" && m.Type != "chat") || len(m.To) != 1 || m.To[0] != m.From {
+		return
+	}
+	q := core.HumanRequest(m.Body)
+	if q == "" {
+		return
+	}
+	if a, err := c.GetAgent(m.From); err != nil || a.NeedsInput != "" {
+		return
+	}
+	_ = c.Ask(m.From, q, nil)
 }

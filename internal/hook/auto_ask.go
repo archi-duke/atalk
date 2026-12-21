@@ -5,9 +5,10 @@ import (
 	"strings"
 
 	"atalk/internal/client"
+	"atalk/internal/core"
 )
 
-// 응답이 질문으로 끝나면(사람의 결정을 기다리며 턴을 끝냄) 질문 카드를 자동으로 올린다.
+// 응답이 질문으로 끝나거나 사람에게 할 일·결정을 부탁하면(사람을 기다리며 턴을 끝냄) 질문 카드를 자동으로 올린다.
 // 에이전트가 atalk ask 를 쓰지 않고 글로만 물으면, 새 화면 기준(CLI 기록은 감춤)에서 질문이 묻혀 사람이 놓친다.
 // 카드는 상세 보기와 상관없이 늘 보이고 답할 때까지 방 위쪽에 고정되며, 웹에서 답장하거나 CLI 창에 답하면 닫힌다.
 
@@ -50,6 +51,9 @@ func autoAsk(c *client.Client, id string, in Input) {
 		}
 	}
 	q := questionOf(text)
+	if q == "" {
+		q = core.HumanRequest(text) // 물음표 없이 사람에게 할 일·결정을 부탁하며 끝낸 글
+	}
 	if q == "" {
 		return
 	}

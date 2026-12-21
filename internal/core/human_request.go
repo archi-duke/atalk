@@ -1,0 +1,82 @@
+package core
+
+import (
+	"regexp"
+	"strings"
+)
+
+// 사람에게 할 일을 부탁하는 글 찾기: 에이전트가 물음표 없이 "…라고 해 주시면 됩니다", "머지는 말씀 주시면 하겠습니다" 처럼
+// 사람의 행동·결정을 기다리면, 질문 카드(🙋)를 올려 사람이 놓치지 않게 한다 (데몬: 사람에게 보낸 메시지, 훅: 턴 끝 글).
+
+// humanReqRe: 읽는 사람에게 하는 부탁·결정 요청 (존댓말). "주시면 됩니다/하겠습니다", "해 주세요", "부탁드립니다", "말씀 주시면" 등.
+var humanReqRe = regexp.MustCompile(`주시면\s*(됩니다|돼요|되겠습니다|하겠습니다|진행하겠습니다|바로|이어서|반영하겠습니다|머지하겠습니다)|` +
+	`주세요|주십시오|주시겠어요|주실래요|주시겠습니까|부탁드립니다|부탁합니다|말씀\s*주시면|알려\s*주시면|정해\s*주시면|` +
+	`(확인|결정|승인|허락|선택|답변|회신)(이|을|를)?\s*(부탁|기다리겠습니다|기다립니다)`)
+
+// humanReqSkip: 남의 말을 옮기거나 이미 끝난 일 ("…해 주세요" 라고 했습니다, 요청하신 대로) 은 부탁이 아니다.
+var humanReqSkip = regexp.MustCompile(`(라고|하고)\s*(했|하셨|하셔서|해서|요청|말씀)|요청하신\s*대로|말씀하신\s*대로`)
+
+// quoted: 따옴표 안은 예로 든 말이라 보지 않는다 (밖의 "…라고 해 주시면" 은 그대로 남음).
+var quoted = regexp.MustCompile("\"[^\"\n]*\"|“[^”\n]*”|'[^'\n]*'|「[^」\n]*」")
+
+// condBefore: 부탁 앞에 조건이 붙으면 ("안 되면 알려 주세요", "그대로면 새로고침해 주세요") 지금 할 일이 아니다. "하려면 …" 은 할 일로 본다.
+var condBefore = regexp.MustCompile(`([^려]면,?|때는|때에는|경우에는|경우)\s`)
+
+var sentenceEnd = regexp.MustCompile(`[.!?。？]\s+|\n+`)
+
+// HumanRequest 는 글에서 사람에게 부탁하는 문장(첫 번째)을 돌려준다. 없으면 "". 코드 블록·인용·표 안은 보지 않는다.
+// 물음표로 끝나는 마지막 문단(질문)도 부탁으로 본다.
+func HumanRequest(text string) string {
+	t := strings.ReplaceAll(text, "\r\n", "\n")
+	var b strings.Builder
+	inCode := false
+	for _, l := range strings.Split(t, "\n") {
+		s := strings.TrimSpace(l)
+		if strings.HasPrefix(s, "```") {
+			inCode = !inCode
+			continue
+		}
+		if inCode || strings.HasPrefix(s, ">") || strings.HasPrefix(s, "|") {
+			continue
+		}
+		b.WriteString(l + "\n")
+	}
+	t = strings.NewReplacer("**", "", "__", "", "`", "").Replace(b.String())
+	for _, s := range splitSentences(t) {
+		u := quoted.ReplaceAllString(s, "")
+		loc := humanReqRe.FindStringIndex(u)
+		if loc == nil || humanReqSkip.MatchString(u) || condBefore.MatchString(u[:loc[0]]) {
+			continue
+		}
+		return clipQ(s)
+	}
+	ps := regexp.MustCompile(`\n\s*\n`).Split(strings.TrimSpace(t), -1)
+	if p := strings.TrimSpace(ps[len(ps)-1]); strings.HasSuffix(p, "?") || strings.HasSuffix(p, "？") {
+		return clipQ(p)
+	}
+	return ""
+}
+
+func splitSentences(t string) []string {
+	var out []string
+	idx := sentenceEnd.FindAllStringIndex(t, -1)
+	start := 0
+	for _, m := range idx {
+		if s := strings.TrimSpace(t[start : m[0]+1]); s != "" {
+			out = append(out, strings.TrimSpace(strings.TrimRight(s, "\n")))
+		}
+		start = m[1]
+	}
+	if s := strings.TrimSpace(t[start:]); s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+func clipQ(s string) string {
+	s = strings.Join(strings.Fields(strings.TrimLeft(s, "-*• ")), " ")
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
+	}
+	return s
+}
