@@ -19,13 +19,16 @@ var humanReqSkip = regexp.MustCompile(`(라고|하고)\s*(했|하셨|하셔서|�
 // quoted: 따옴표 안은 예로 든 말이라 보지 않는다 (밖의 "…라고 해 주시면" 은 그대로 남음).
 var quoted = regexp.MustCompile("\"[^\"\n]*\"|“[^”\n]*”|'[^'\n]*'|「[^」\n]*」")
 
-// condBefore: 부탁 앞에 조건이 붙으면 ("안 되면 알려 주세요", "그대로면 새로고침해 주세요") 지금 할 일이 아니다. "하려면 …" 은 할 일로 본다.
-var condBefore = regexp.MustCompile(`([^려]면,?|때는|때에는|경우에는|경우)\s`)
+// condBefore: 부탁 앞에 조건이 붙으면 ("안 되면 알려 주세요", "그대로면 새로고침해 주세요", "필요하실 때 말씀 주세요") 지금 할 일이 아니다. "하려면 …" 은 할 일로 본다.
+var condBefore = regexp.MustCompile(`([^려]면,?|때(는|에는|에)?,?|경우(에는|에)?,?)\s`)
+
+// askMark: 문장 끝의 물음표 ("v1.2?x" 같은 글 안의 물음표는 아님)
+var askMark = regexp.MustCompile(`[?？](\s|$)`)
 
 var sentenceEnd = regexp.MustCompile(`[.!?。？]\s+|\n+`)
 
 // HumanRequest 는 글에서 사람에게 부탁하는 문장(첫 번째)을 돌려준다. 없으면 "". 코드 블록·인용·표 안은 보지 않는다.
-// 물음표로 끝나는 마지막 문단(질문)도 부탁으로 본다.
+// 물음표로 끝나는 문장이 든 마지막 문단(질문)도 부탁으로 본다 ("바꿀까요? 바꾼다면 어느 방인지 말씀 주세요.").
 func HumanRequest(text string) string {
 	t := strings.ReplaceAll(text, "\r\n", "\n")
 	var b strings.Builder
@@ -51,7 +54,7 @@ func HumanRequest(text string) string {
 		return clipQ(s)
 	}
 	ps := regexp.MustCompile(`\n\s*\n`).Split(strings.TrimSpace(t), -1)
-	if p := strings.TrimSpace(ps[len(ps)-1]); strings.HasSuffix(p, "?") || strings.HasSuffix(p, "？") {
+	if p := strings.TrimSpace(ps[len(ps)-1]); askMark.MatchString(p) {
 		return clipQ(p)
 	}
 	return ""
