@@ -2092,3 +2092,23 @@ func TestCloneSpawn(t *testing.T) {
 		t.Fatal("보통 띄우기")
 	}
 }
+
+// Esc 중단: 중단 시각 뒤로 신호가 없으면 대기로, 중단 뒤 새로 일을 시작했으면 그대로
+func TestIdleIfQuiet(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	a, _, _ := setup(t, c)
+	check(t, c.SetActivity(a, true))
+	stop := e.clock.Add(-time.Second) // 중단 뒤에 일한다는 신호(지금)가 있었음
+	e.clock = e.clock.Add(2 * time.Second)
+	if idled, err := c.IdleIfQuiet(a, stop); err != nil || idled || !ok(c.GetAgent(a)).Busy {
+		t.Fatal("중단 뒤에 신호가 있었으면 그대로 작업 중")
+	}
+	stop = e.clock.Add(time.Second)
+	if idled, err := c.IdleIfQuiet(a, stop); err != nil || !idled || ok(c.GetAgent(a)).Busy {
+		t.Fatal("중단 뒤로 신호가 없으면 대기")
+	}
+	if idled, _ := c.IdleIfQuiet(a, stop); idled {
+		t.Fatal("이미 대기면 바꾸지 않음")
+	}
+}

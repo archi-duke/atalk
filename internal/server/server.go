@@ -453,9 +453,19 @@ func (s *Server) routes() http.Handler {
 		var b struct {
 			Busy  bool   `json:"busy"`
 			Doing string `json:"doing"` // 지금 하는 일 한 줄 (있으면 작업 중)
+			// IdleBefore: 이 시각(RFC3339) 뒤로 일한다는 신호가 없었으면 쉬는 것으로 (Esc 중단을 본 데몬, claude_revive.go)
+			IdleBefore string `json:"idle_before"`
 		}
 		if err := readBody(r, &b); err != nil {
 			return nil, err
+		}
+		if b.IdleBefore != "" {
+			at, err := time.Parse(time.RFC3339Nano, b.IdleBefore)
+			if err != nil {
+				return nil, err
+			}
+			idled, err := c.IdleIfQuiet(r.PathValue("id"), at)
+			return map[string]any{"idled": idled}, err
 		}
 		if b.Doing != "" {
 			return map[string]any{}, c.SetDoing(r.PathValue("id"), b.Doing)

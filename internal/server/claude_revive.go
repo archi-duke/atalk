@@ -38,9 +38,10 @@ const (
 const revivePrompt = "[ATalk] 메시지 대기가 끊겨 있어 데몬이 이 세션을 다시 열었습니다. 새 메시지나 초대가 있으니 atalk unread 로 확인하고 atalk 스킬의 알림 처리 규칙대로 처리하세요."
 
 type claudeReviver struct {
-	mu      sync.Mutex
-	last    map[string]time.Time
-	invited map[string]bool // 이미 그 초대로 되살린 것 (답하지 않은 초대로 10분마다 다시 열지 않게)
+	mu          sync.Mutex
+	last        map[string]time.Time
+	interrupted map[string]time.Time // 마지막으로 본 Esc 중단 시각 (중단마다 한 번만 알리게, idleIfInterrupted)
+	invited     map[string]bool      // 이미 그 초대로 되살린 것 (답하지 않은 초대로 10분마다 다시 열지 않게)
 }
 
 // freshInvites: 아직 그 초대로 되살리지 않은 오래된 초대. r.mu 를 잡고 부른다.
@@ -118,7 +119,7 @@ func lastTurn(path string) (out turnEntry, found bool) {
 			Error   string `json:"error"`
 			TS      string `json:"timestamp"`
 			IsMeta  bool   `json:"isMeta"`
-			Compact bool   `json:"isCompactSummary"`         // 대화 요약 (턴이 아님)
+			Compact bool   `json:"isCompactSummary"`          // 대화 요약 (턴이 아님)
 			Only    bool   `json:"isVisibleInTranscriptOnly"` // 기록에만 보이는 항목
 			Message struct {
 				Content json.RawMessage `json:"content"`
@@ -139,6 +140,42 @@ func loginStalled(path string) (bool, time.Time) {
 	return ok && e.Type == "assistant" && e.Error == "authentication_failed", e.at
 }
 
+// interruptedAt 은 대화 기록의 마지막 주고받음이 사람의 Esc 중단이면 그 시각.
+func interruptedAt(path string) (time.Time, bool) {
+	e, ok := lastTurn(path)
+	if !ok || e.Type != "user" || !strings.Contains(e.content, "[Request interrupted by user") {
+		return time.Time{}, false
+	}
+	return e.at, !e.at.IsZero()
+}
+
+// idleIfInterrupted: Esc 로 턴을 중단하면 Stop 훅이 오지 않아 "작업 중" 이 busyTimeout(15분) 동안 남는다.
+// 대화 기록에서 중단을 보면 (중단마다 한 번) 그 뒤로 일한다는 신호가 없었을 때 쉬는 것으로 바꾼다.
+// 다른 PC 데몬에 연결된 세션이면 그쪽 데몬에 알린다.
+func (s *Server) idleIfInterrupted(v core.AgentView) {
+	at, ok := interruptedAt(claudeTranscript(v.SessionID))
+	if !ok {
+		return
+	}
+	s.revive.mu.Lock()
+	if s.revive.interrupted == nil {
+		s.revive.interrupted = map[string]time.Time{}
+	}
+	seen := s.revive.interrupted[v.ID].Equal(at)
+	s.revive.interrupted[v.ID] = at
+	s.revive.mu.Unlock()
+	if seen {
+		return
+	}
+	c := client.New("")
+	if rc := client.LoadConn(v.ID); rc != nil {
+		c = s.relayClients.get(rc)
+	}
+	if idled, err := c.IdleIfQuiet(v.ID, at); err == nil && idled {
+		log.Printf("작업 중 해제: %s (Esc 로 중단된 턴)", v.ID)
+	}
+}
+
 // reviveClaude 는 이 PC 의 Claude Code 에이전트 중 🔕 인데 메시지가 온 세션을 되살린다 (watchLobbies 가 3초마다 부름).
 func (s *Server) reviveClaude() {
 	list, err := s.Core.ListAgents("", "claude-code")
@@ -154,10 +191,13 @@ func (s *Server) reviveClaude() {
 		if len(wins) == 0 {
 			continue // 이 세션의 창이 없음 (꺼졌으면 웹의 깨우기로)
 		}
+		s.idleIfInterrupted(v)
 		if s.resumeAfterLogin(v, wins) {
 			continue // 로그인 만료로 멈춘 세션: 로그인을 마쳤으면 다시 열고, 아니면 되살려도 또 실패하므로 기다린다 (login.go)
 		}
-		if !slices.ContainsFunc(wins, func(w claudeSession) bool { return v.Pid != nil && w.PID == *v.Pid && v.PidStart == core.ProcMark(w.PID) }) {
+		if !slices.ContainsFunc(wins, func(w claudeSession) bool {
+			return v.Pid != nil && w.PID == *v.Pid && v.PidStart == core.ProcMark(w.PID)
+		}) {
 			if s.Core.SetPid(v.ID, wins[0].PID) == nil { // 카드의 PID 가 예전 것 → 진짜 창의 것으로
 				if a, err := s.Core.GetAgent(v.ID); err == nil {
 					v = a
