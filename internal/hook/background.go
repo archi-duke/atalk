@@ -47,6 +47,25 @@ func bgStartOf(in Input) (id, text string) {
 	return id, text
 }
 
+// bgStoppedOf: TaskStop(예전 이름 KillShell)으로 직접 끈 백그라운드 작업 번호. 이렇게 끄면 완료 알림(<task-notification>)이
+// 남지 않아, 여기서 지우지 않으면 끝난 작업이 "⏳ 백그라운드" 로 계속 남는다.
+func bgStoppedOf(in Input) string {
+	if (in.ToolName != "TaskStop" && in.ToolName != "KillShell") || len(in.ToolResponse) == 0 {
+		return ""
+	}
+	var r struct {
+		TaskID  string `json:"task_id"`
+		ShellID string `json:"shell_id"`
+	}
+	if json.Unmarshal(in.ToolResponse, &r) != nil {
+		return ""
+	}
+	if r.TaskID != "" {
+		return r.TaskID
+	}
+	return r.ShellID
+}
+
 // bgNoteRe: 완료 알림 하나 (작업 번호 … 상태). 상태가 없는 알림(Monitor 이벤트 등)은 끝난 것이 아니다.
 var bgNoteRe = regexp.MustCompile(`<task-id>([A-Za-z0-9_-]+)</task-id>(?:\\n|\s)*(?:<tool-use-id>[^<]*</tool-use-id>(?:\\n|\s)*)?(?:<output-file>[^<]*</output-file>(?:\\n|\s)*)?<status>([a-z_]+)</status>`)
 

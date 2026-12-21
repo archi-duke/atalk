@@ -142,6 +142,8 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		if healthy {
 			if bid, text := bgStartOf(in); bid != "" {
 				_ = c.BgStart(id, bid, text) // 백그라운드로 걸어 둔 작업 (턴이 끝나도 "⏳ 백그라운드" 로 보이게)
+			} else if sid := bgStoppedOf(in); sid != "" {
+				_ = c.BgDone(id, []string{sid}, false) // 직접 끈 작업 (완료 알림이 남지 않음)
 			}
 			_ = c.Activity(id, true) // 일을 이어 감 → "확인 필요" 도 풀림 (허가했거나 답했음)
 		}
