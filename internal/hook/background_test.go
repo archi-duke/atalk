@@ -27,6 +27,22 @@ func TestBgStartOf(t *testing.T) {
 	}
 }
 
+func TestBgStoppedOf(t *testing.T) {
+	cases := []struct {
+		tool, resp, id string
+	}{
+		{"TaskStop", `{"message":"Successfully stopped task: btgb4h660 (npx vite)","task_id":"btgb4h660","task_type":"local_bash","command":"npx vite"}`, "btgb4h660"},
+		{"KillShell", `{"message":"Successfully killed shell: bash_1","shell_id":"bash_1"}`, "bash_1"},
+		{"Bash", `{"task_id":"x"}`, ""},
+		{"TaskStop", `"Error: no task"`, ""},
+	}
+	for _, tc := range cases {
+		if id := bgStoppedOf(Input{ToolName: tc.tool, ToolResponse: json.RawMessage(tc.resp)}); id != tc.id {
+			t.Errorf("%s %s → %q", tc.tool, tc.resp, id)
+		}
+	}
+}
+
 func TestBgFinished(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.jsonl")
 	lines := `{"type":"queue-operation","content":"<task-notification>\n<task-id>b9kpzronw</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>C:\\x\\b9kpzronw.output</output-file>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>"}
