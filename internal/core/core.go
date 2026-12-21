@@ -1950,6 +1950,23 @@ func (c *Atalk) SetActivity(agent string, busy bool) error {
 	return c.setActivity(agent, busy, nil)
 }
 
+// IdleIfQuiet 는 since 뒤로 일한다는 신호가 없었으면 쉬는 것으로 바꾼다 (true). Esc 로 턴을 중단하면 끝 신호(Stop 훅)가
+// 오지 않아 busyTimeout 동안 "작업 중" 으로 남으므로, 데몬이 대화 기록에서 중단을 보면 부른다. 중단 뒤 새로 일을 시작했으면 그대로 둔다.
+func (c *Atalk) IdleIfQuiet(agent string, since time.Time) (bool, error) {
+	quiet := false
+	if err := c.guard(func() error {
+		if _, err := c.requireAgent(agent); err != nil {
+			return err
+		}
+		t, ok := c.busy[agent]
+		quiet = ok && !t.After(since)
+		return nil
+	}); err != nil || !quiet {
+		return false, err
+	}
+	return true, c.setActivity(agent, false, nil)
+}
+
 // SetDoing 은 지금 하는 일 한 줄을 알린다 (작업 중으로도 표시). 도구를 쓰기 직전(훅)·메시지를 넘겨받았을 때 부른다.
 // 자주 불리므로 화면에는 가벼운 "doing" 이벤트만 보낸다 (목록 전체를 다시 읽지 않게).
 func (c *Atalk) SetDoing(agent, text string) error {

@@ -82,3 +82,23 @@ func TestLoginResumePrompt(t *testing.T) {
 		t.Fatal(loginResumePrompt)
 	}
 }
+
+func TestInterruptedAt(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	w := func(lines ...string) bool {
+		_ = os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+		_, ok := interruptedAt(p)
+		return ok
+	}
+	user := `{"type":"user","timestamp":"2026-12-21T03:00:00Z","message":{"content":"해줘"}}`
+	esc := `{"type":"user","timestamp":"2026-12-21T03:00:05Z","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
+	escTool := `{"type":"user","timestamp":"2026-12-21T03:00:05Z","message":{"content":[{"type":"tool_result","content":"x"},{"type":"text","text":"[Request interrupted by user for tool use]"}]}}`
+	say := `{"type":"assistant","timestamp":"2026-12-21T03:00:01Z","message":{"content":[{"type":"text","text":"끝"}]}}`
+	if !w(user, say, esc) || !w(user, escTool) || w(user, say) || w(user, esc, user) {
+		t.Fatal("Esc 중단 판단")
+	}
+	w(user, esc)
+	if at, _ := interruptedAt(p); at.Format("15:04:05") != "03:00:05" {
+		t.Fatalf("중단 시각 %v", at)
+	}
+}

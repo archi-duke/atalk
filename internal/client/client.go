@@ -247,6 +247,15 @@ func (c *Client) Activity(id string, busy bool) error {
 	return c.call("POST", "/agents/"+esc(id)+"/activity", map[string]any{"busy": busy}, nil, 0)
 }
 
+// IdleIfQuiet 는 at 뒤로 일한다는 신호가 없었으면 쉬는 것으로 바꾸게 한다 (Esc 로 중단된 턴).
+func (c *Client) IdleIfQuiet(id string, at time.Time) (bool, error) {
+	var out struct {
+		Idled bool `json:"idled"`
+	}
+	err := c.call("POST", "/agents/"+esc(id)+"/activity", map[string]any{"idle_before": at.UTC().Format(time.RFC3339Nano)}, &out, 0)
+	return out.Idled, err
+}
+
 // OpenLogin 은 이 PC 의 데몬에 Claude 로그인 창을 부탁한다. 이미 띄워 둔 창이 있으면 opened=false.
 func (c *Client) OpenLogin() (opened bool, err error) {
 	var out struct {
