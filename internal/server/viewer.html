@@ -1370,11 +1370,16 @@ function renderChat(scroll) {
   // 작업 메모 감추기 (방 위 "작업 메모 보기" 체크): 감추면 말풍선 묶음·날짜 구분도 남은 메시지로만
   const isNote = (m) => !!(m.echo && !m.human && m.reply_to && sentTo.has(m.from + "|" + m.reply_to));
   // 방에 보이는 기준 (상세 보기 꺼짐): ① 사람이 봐야 하는 메시지는 그대로 ② 에이전트끼리 주고받은 흐름은 진행 상태 한 줄로(눌러서 펼침)
-  // ③ CLI 기록(창에 직접 친 말·응답·작업 중간 글)과 접수 알림(📥)은 상세 보기에서만. 사용자 확인 필요(🙋)는 언제나 보인다.
+  // ③ CLI 기록 가운데 창에 직접 친 사람의 말과, 그 말에 대한 에이전트의 마지막 응답은 그대로 보인다.
+  //    작업 중간 글·다른 일로 깨어나 쓴 진행 안내·접수 알림(📥)은 상세 보기에서만. 사용자 확인 필요(🙋)는 언제나 보인다.
+  const cliLast = new Map(); // CLI 입력 번호 → 그 입력에 대한 마지막 CLI 응답 (턴이 이어지는 동안은 지금까지의 마지막 글)
+  for (const x of msgs) if (x.echo && !x.human && x.reply_to && bySeq[x.reply_to]?.echo && bySeq[x.reply_to]?.human) cliLast.set(x.reply_to, x);
   const rootOf = (m) => { let r = m; for (let n = 0; r.reply_to && bySeq[r.reply_to] && n < 100; n++) r = bySeq[r.reply_to]; return r; };
   const kindOf = (m) => {
     if (m.type === "system") return "sys";
     if (m.type === "status" && (m.body || "").startsWith(ASK_PREFIX)) return "human";
+    if (m.echo && m.human) return "human"; // CLI 에 사람이 직접 친 말
+    if (m.echo && cliLast.get(m.reply_to) === m) return "human"; // 그 말에 대한 마지막 CLI 응답
     if (m.echo || (m.type === "status" && (m.body || "").startsWith("📥"))) return "detail";
     if (m.human) return "human";
     const r = rootOf(m);
