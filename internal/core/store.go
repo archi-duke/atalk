@@ -9,6 +9,7 @@ package core
 import (
 	"database/sql"
 	"encoding/json"
+	"math"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -33,6 +34,7 @@ type Store interface {
 	AppendMessage(m Message)
 	PruneMessages(room string, upTo int) // 방의 seq <= upTo 메시지와 그 처리 기록을 지운다 (메시지 한도, 선입선출)
 	Messages(room string, after, limit int) []Message // limit <= 0 이면 전부
+	MessagesBefore(room string, before, limit int) []Message // before 보다 앞의 마지막 limit 개 (before <= 0 이면 가장 최근 것들), 번호 순
 	MessagesBySeq(room string, seqs []int) map[int]Message
 
 	AppendLog(room string, e LogEntry)
@@ -305,6 +307,15 @@ func (s *sqliteStore) Messages(room string, after, limit int) []Message {
 		args = append(args, limit)
 	}
 	rows, err := s.x().Query(q, args...)
+	must(err)
+	return scanMessages(rows)
+}
+
+func (s *sqliteStore) MessagesBefore(room string, before, limit int) []Message {
+	if before <= 0 {
+		before = math.MaxInt32
+	}
+	rows, err := s.x().Query("SELECT data FROM (SELECT data, seq FROM messages WHERE trash_id = 0 AND room = ? AND seq < ? ORDER BY seq DESC LIMIT ?) ORDER BY seq", room, before, max(1, limit))
 	must(err)
 	return scanMessages(rows)
 }

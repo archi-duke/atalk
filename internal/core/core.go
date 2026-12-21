@@ -3283,6 +3283,18 @@ func (c *Atalk) LogDelivered(agent, r string, seqs []int) error {
 	})
 }
 
+// ReadMessagesBefore 는 before 번호 앞의 마지막 limit 개 (before <= 0 이면 가장 최근 limit 개). 웹 화면이 최근 것부터 나눠 받을 때.
+func (c *Atalk) ReadMessagesBefore(r string, before, limit int) (out []Message, err error) {
+	err = c.guard(func() error {
+		if _, err := c.requireRoom(r, false); err != nil {
+			return err
+		}
+		out = c.st.MessagesBefore(r, before, max(1, min(limit, 1000)))
+		return nil
+	})
+	return
+}
+
 func (c *Atalk) ReadLogs(r, agent string) (out []LogEntry, err error) {
 	err = c.guard(func() error {
 		if _, err := c.requireRoom(r, false); err != nil {

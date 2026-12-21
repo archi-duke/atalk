@@ -584,7 +584,7 @@
         <section>
           <h3>새 대화방</h3>
           <div class="f"><span>메시지 한도 기본값</span><input type="number" id="sLimit" min="10" placeholder="1000"> 개</div>
-          <p class="note">방마다 이 개수만큼만 보관합니다. 넘으면 가장 오래된 메시지부터 지웁니다 (선입선출). 이미 있는 방은 대화방 ⋯ 메뉴의 "메시지 한도" 로 바꿉니다.</p>
+          <p class="note">방마다 이 개수만큼만 보관합니다. 넘으면 가장 오래된 메시지부터 지웁니다 (선입선출, 되돌릴 수 없음). 화면은 최근 100개부터 보여 주고 위로 올리면 더 불러옵니다. 이미 있는 방은 대화방 ⋯ 메뉴의 "메시지 한도" 로 바꿉니다.</p>
         </section>
         <section>
           <h3>세션</h3>
@@ -1172,6 +1172,41 @@ document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
 let chat = null; // { room, messages, logs }
 // 한 번 연 방은 기억해 두었다가 다시 열 때 바로 그리고, 새 메시지만 받는다 (메시지는 뒤에 붙기만 하고, 지워질 때는 오래된 것부터)
 const chatCache = new Map(); // 방 id → chat
+// 처음 열 때는 최근 PAGE 개만 받고, 위로 올리면 이전 메시지를 PAGE 개씩 더 받는다 (chat.older: 더 앞의 메시지가 있음)
+const PAGE = 100;
+let loadingOlder = false;
+async function loadOlder() {
+  if (DATA || !chat || !chat.older || loadingOlder || !chat.messages.length) return;
+  const room = chat.room.room_id, first = chat.messages[0].seq, r = encodeURIComponent(room);
+  loadingOlder = true;
+  try {
+    const older = (await j("/rooms/" + r + "/messages?limit=" + PAGE + "&before=" + first)).messages || [];
+    const logs = older.length ? (await j("/rooms/" + r + "/logs?after=" + (older[0].seq - 1) + "&before=" + first)).logs || [] : [];
+    const c = chatCache.get(room);
+    if (!c || c.messages[0]?.seq !== first) return; // 그사이 다시 읽힘
+    c.messages = older.concat(c.messages); c.logs = logs.concat(c.logs); c.older = older.length === PAGE;
+    if (chat !== c || selected !== room) return;
+    // 보던 자리 유지: 맨 위에 보이던 메시지가 그린 뒤에도 같은 위치에 오게
+    const box = $("#msgs"), anchor = [...box.children].find((x) => x.id && x.offsetTop + x.offsetHeight > box.scrollTop);
+    const top = anchor ? anchor.offsetTop - box.scrollTop : 0, h0 = box.scrollHeight;
+    renderChat(false);
+    if (anchor) keepAnchor(anchor.id, top); else box.scrollTop += box.scrollHeight - h0;
+  } finally { loadingOlder = false; }
+  fillOlder();
+}
+// 화면 밖 메시지는 그려 봐야 높이가 정해지므로(content-visibility), 몇 프레임 동안 기준 메시지를 같은 자리에 다시 맞춘다
+function keepAnchor(id, top, n = 0, tok = userScroll) {
+  const el = document.getElementById(id), box = $("#msgs");
+  if (!el || tok !== userScroll) return;
+  box.scrollTop = el.offsetTop - top;
+  if (n < 12) requestAnimationFrame(() => keepAnchor(id, top, n + 1, tok));
+}
+// 접힌 메시지가 많아 화면이 덜 찼으면(스크롤할 수 없으면) 이전 메시지를 더 받는다
+function fillOlder() { const box = $("#msgs"); if (chat?.older && box.scrollHeight <= box.clientHeight + 200) loadOlder(); }
+// 사람이 직접 위로 올렸을 때만 (방을 열며 맨 아래로 내리는 동안의 스크롤로는 받지 않음)
+let userAt = 0;
+["wheel", "touchstart", "mousedown", "keydown"].forEach((e) => $("#msgs").addEventListener(e, () => (userAt = Date.now()), { passive: true }));
+$("#msgs").addEventListener("scroll", () => { if ($("#msgs").scrollTop < 300 && Date.now() - userAt < 3000) loadOlder(); }, { passive: true });
 // 방마다 입력 상태(받는 대상 @이름·쓰던 글·답장 대상)를 따로 기억한다 — 방을 바꾸면 그 방에서 하던 상태로 (이 브라우저에만)
 // picked: 고른 받는 대상 (에이전트 id 들, ["ALL"] = 방 전체, null = 방장). 이름이 아니라 id 라서 공백·같은 이름·이름 변경에 영향받지 않는다
 let picked = null, lastLead = null, draftTimer = 0; // lastLead: 마지막으로 그린, 입력창에 직접 친 @대상
@@ -1208,7 +1243,12 @@ async function loadChat(scroll, more) {
     // 같은 방을 다시 읽을 때는 새 메시지만 (에이전트가 일하는 동안 이벤트가 잦아, 매번 전부 받으면 입력이 느려진다)
     const prev = chat && chat.room.room_id === selected && (!scroll || more) ? chat.messages || [] : null;
     const lastSeq = prev && prev.length ? prev[prev.length - 1].seq : 0;
-    const [room, m, l] = await Promise.all([j("/rooms/" + r), j("/rooms/" + r + "/messages?limit=1000" + (lastSeq ? "&after=" + lastSeq : "")), j("/rooms/" + r + "/logs")]);
+    // 처음: 최근 PAGE 개, 그다음: 마지막 번호 뒤의 새 메시지만. 처리 기록은 받아 둔 메시지 범위만
+    const firstSeq = prev && prev.length ? prev[0].seq : 0;
+    const [room, m, l0] = await Promise.all([j("/rooms/" + r), j("/rooms/" + r + "/messages?limit=" + (lastSeq ? "1000&after=" + lastSeq : PAGE + "&before=0")),
+      firstSeq ? j("/rooms/" + r + "/logs?after=" + (firstSeq - 1)) : null]);
+    let l = l0;
+    if (!firstSeq && room.ok && (m.messages || []).length) l = await j("/rooms/" + r + "/logs?after=" + (m.messages[0].seq - 1));
     if (selected !== decodeURIComponent(r)) return; // 읽는 동안 다른 방으로 옮김
     if (!room.ok) { // 다른 곳에서 방이 지워짐
       chatCache.delete(selected); selected = null; chat = null; $("#head").hidden = true; $("#compose").hidden = true; $("#targets").hidden = true; $("#presence").innerHTML = "";
@@ -1219,7 +1259,7 @@ async function loadChat(scroll, more) {
     let messages = lastSeq ? prev.concat(m.messages || []) : m.messages || [];
     const keep = room.room.policy?.max_messages || 0; // 한도를 넘어 데몬에서 지워진 오래된 메시지는 기억에서도 뺀다
     if (keep && room.room.last_seq) messages = messages.filter((x) => x.seq > room.room.last_seq - keep);
-    while ((m.messages || []).length === 1000 && messages.length && messages[messages.length - 1].seq < (room.room.last_seq || 0)) { // 1000개씩 끊어 읽기 (아직 마지막까지 못 받았을 때만)
+    while (lastSeq && (m.messages || []).length === 1000 && messages.length && messages[messages.length - 1].seq < (room.room.last_seq || 0)) { // 1000개씩 끊어 읽기 (아직 마지막까지 못 받았을 때만)
       const more = (await j("/rooms/" + r + "/messages?limit=1000&after=" + messages[messages.length - 1].seq)).messages || [];
       if (!more.length) break;
       messages = messages.concat(more);
@@ -1227,10 +1267,12 @@ async function loadChat(scroll, more) {
     // 읽는 동안 보낸 말이 이미 붙어 있으면 (아래 보내기) 빠뜨리지 않는다
     const end = messages.length ? messages[messages.length - 1].seq : 0;
     if (chat && chat.room.room_id === selected) messages = messages.concat((chat.messages || []).filter((x) => x.seq > end));
-    chat = { room: room.room, messages, logs: l.logs || [] };
+    const older = lastSeq ? chatCache.get(selected)?.older ?? false : (m.messages || []).length === PAGE; // 더 앞의 메시지가 있음
+    chat = { room: room.room, messages, logs: l?.logs || [], older };
     chatCache.set(selected, chat);
   }
   renderChat(scroll);
+  if (!DATA) fillOlder();
   if (!DATA && !document.hidden && chat.room.room_id === selected) { const before = seenSeq[selected] || 0; markSeen(selected, chat.room.last_seq); if ((seenSeq[selected] || 0) !== before) renderSide(); }
 }
 
