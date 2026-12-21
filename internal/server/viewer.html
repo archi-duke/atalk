@@ -583,8 +583,9 @@
       <div class="pane" data-p="rooms" hidden>
         <section>
           <h3>새 대화방</h3>
-          <div class="f"><span>메시지 한도 기본값</span><input type="number" id="sLimit" min="10" placeholder="1000"> 개</div>
-          <p class="note">방마다 이 개수만큼만 보관합니다. 넘으면 가장 오래된 메시지부터 지웁니다 (선입선출, 되돌릴 수 없음). 화면은 최근 100개부터 보여 주고 위로 올리면 더 불러옵니다. 이미 있는 방은 대화방 ⋯ 메뉴의 "메시지 한도" 로 바꿉니다.</p>
+          <div class="f"><span>메시지 보관 개수 기본값</span><input type="number" id="sLimit" min="10" max="1000" placeholder="1000"> 개 (최대 1000)</div>
+          <div class="f"><span>메시지 보기 단위</span><input type="number" id="sPage" min="10" max="1000" placeholder="100"> 개</div>
+          <p class="note">보관 개수: 방마다 이 개수만큼만 보관합니다. 넘으면 가장 오래된 메시지부터 지웁니다 (선입선출, 되돌릴 수 없음). 이미 있는 방은 대화방 ⋯ 메뉴의 "메시지 한도" 로 바꿉니다. 보기 단위: 방을 열 때 최근 이만큼만 받고, 대화 목록을 맨 위로 올리면 이만큼씩 더 불러옵니다 (작을수록 방 전환이 빠름).</p>
         </section>
         <section>
           <h3>세션</h3>
@@ -1172,8 +1173,8 @@ document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
 let chat = null; // { room, messages, logs }
 // 한 번 연 방은 기억해 두었다가 다시 열 때 바로 그리고, 새 메시지만 받는다 (메시지는 뒤에 붙기만 하고, 지워질 때는 오래된 것부터)
 const chatCache = new Map(); // 방 id → chat
-// 처음 열 때는 최근 PAGE 개만 받고, 위로 올리면 이전 메시지를 PAGE 개씩 더 받는다 (chat.older: 더 앞의 메시지가 있음)
-const PAGE = 100;
+// 처음 열 때는 최근 PAGE 개만 받고, 위로 올리면 이전 메시지를 PAGE 개씩 더 받는다 (chat.older: 더 앞의 메시지가 있음). 설정의 "보기 단위"
+let PAGE = 100;
 let loadingOlder = false;
 async function loadOlder() {
   if (DATA || !chat || !chat.older || loadingOlder || !chat.messages.length) return;
@@ -1184,7 +1185,7 @@ async function loadOlder() {
     const logs = older.length ? (await j("/rooms/" + r + "/logs?after=" + (older[0].seq - 1) + "&before=" + first)).logs || [] : [];
     const c = chatCache.get(room);
     if (!c || c.messages[0]?.seq !== first) return; // 그사이 다시 읽힘
-    c.messages = older.concat(c.messages); c.logs = logs.concat(c.logs); c.older = older.length === PAGE;
+    c.messages = older.concat(c.messages); c.logs = logs.concat(c.logs); c.older = older.length >= PAGE;
     if (chat !== c || selected !== room) return;
     // 보던 자리 유지: 맨 위에 보이던 메시지가 그린 뒤에도 같은 위치에 오게
     const box = $("#msgs"), anchor = [...box.children].find((x) => x.id && x.offsetTop + x.offsetHeight > box.scrollTop);
@@ -1267,7 +1268,7 @@ async function loadChat(scroll, more) {
     // 읽는 동안 보낸 말이 이미 붙어 있으면 (아래 보내기) 빠뜨리지 않는다
     const end = messages.length ? messages[messages.length - 1].seq : 0;
     if (chat && chat.room.room_id === selected) messages = messages.concat((chat.messages || []).filter((x) => x.seq > end));
-    const older = lastSeq ? chatCache.get(selected)?.older ?? false : (m.messages || []).length === PAGE; // 더 앞의 메시지가 있음
+    const older = lastSeq ? chatCache.get(selected)?.older ?? false : (m.messages || []).length >= PAGE; // 더 앞의 메시지가 있음
     chat = { room: room.room, messages, logs: l?.logs || [], older };
     chatCache.set(selected, chat);
   }
@@ -1870,7 +1871,7 @@ $("#cloneForm").onsubmit = async (e) => {
 $("#mLimit").onclick = async () => {
   $("#menu").hidden = true;
   const r = chat.room, cur = r.policy?.max_messages || 1000;
-  const v = prompt("'" + (r.title || r.room_id) + "' 방의 메시지 보관 개수 (지금 " + cur + "). 넘으면 가장 오래된 메시지부터 지웁니다", String(cur));
+  const v = prompt("'" + (r.title || r.room_id) + "' 방의 메시지 보관 개수 (지금 " + cur + ", 10 ~ 1000). 넘으면 가장 오래된 메시지부터 지웁니다. 화면은 최근 " + PAGE + "개부터 보여 주고 위로 올리면 더 불러옵니다", String(cur));
   if (v === null) return;
   try { await send("PATCH", "/rooms/" + encodeURIComponent(r.room_id), { max_messages: Number(v) }); loadChat(false); }
   catch (err) { alert("바꾸지 못함: " + (err.message || err)); }
@@ -2105,7 +2106,7 @@ function renderReplying() {
 }
 async function loadAlias() {
   if (DATA) return;
-  try { alias = (await j("/config")).config?.user || "사용자"; } catch {}
+  try { const cfg = (await j("/config")).config || {}; alias = cfg.user || "사용자"; PAGE = cfg.page_size || 100; } catch {}
 }
 const ta = $("#text");
 // 입력창 높이를 글에 맞춘다. 숨겨진 동안(방 전환 중 등)에는 scrollHeight 가 0 이라 재면 높이가 0 으로 굳으므로 재지 않는다
@@ -2250,6 +2251,7 @@ async function openSettings() {
   $("#sPort").disabled = $("#sPortApply").disabled = !!info.env_port;
   // 대화방
   $("#sLimit").value = cfg.default_max_messages || "";
+  $("#sPage").value = cfg.page_size || "";
   $("#sResume").checked = cfg.auto_resume !== false;
   $("#sEcho").checked = cfg.echo_prompts !== false;
   $("#sEchoFinal").checked = !!cfg.echo_final_only;
@@ -2289,14 +2291,14 @@ $("#setForm").onsubmit = async (e) => {
   e.preventDefault();
   const next = { ...cfg, user: $("#sUser").value.trim(), machine_name: $("#sMachine").value.trim() || null,
     away_grace_min: numVal("#sGrace", "#sGraceOff"), offline_ttl_hours: numVal("#sTtl", "#sTtlOff"), spawn_ttl_hours: numVal("#sSpawnTtl", "#sSpawnTtlOff"), spawn_keep: $("#sSpawnKeep").checked ? null : false, trash_retention_days: numVal("#sTrashDays", "#sTrashOff"),
-    default_max_messages: $("#sLimit").value ? Number($("#sLimit").value) : null,
+    default_max_messages: $("#sLimit").value ? Number($("#sLimit").value) : null, page_size: $("#sPage").value ? Number($("#sPage").value) : null,
     auto_resume: $("#sResume").checked ? null : false, echo_prompts: $("#sEcho").checked ? null : false, echo_final_only: $("#sEchoFinal").checked ? true : null, auto_accept_invites: $("#sAccept").checked ? null : false };
   for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
   try {
     await fetch("/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) })
       .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error?.message || "저장 실패"); });
     savePrefs();
-    alias = next.user || "사용자";
+    alias = next.user || "사용자"; PAGE = next.page_size || 100;
     dlg.close();
     if (chat) renderChat(false);
   } catch (err) { $("#setMsg").textContent = err.message; }
@@ -2527,9 +2529,9 @@ if (DATA) {
   es.addEventListener("config", () => loadAlias());
   es.addEventListener("doing", (e) => { try { const d = JSON.parse(e.data); noteDoing(d.agent, d.doing); } catch {} });
   es.addEventListener("message", (e) => { try { onNewMessage(JSON.parse(e.data)); } catch {} });
-  loadAlias();
+  const cfgReady = loadAlias(); // 보기 단위(PAGE)를 알고 나서 방을 연다
   loadSide();
-  if (location.hash.length > 1) openRoom(decodeURIComponent(location.hash.slice(1))); // http://127.0.0.1:7420/#방이름
+  if (location.hash.length > 1) cfgReady.finally(() => openRoom(decodeURIComponent(location.hash.slice(1)))); // http://127.0.0.1:7420/#방이름
 }
 </script>
 </body>
