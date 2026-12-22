@@ -1478,12 +1478,16 @@ function renderChat(scroll) {
   //    작업 중간 글·다른 일로 깨어나 쓴 진행 안내·접수 알림(📥)은 상세 보기에서만. 사용자 확인 필요(🙋)는 언제나 보인다.
   const cliLast = new Map(); // CLI 입력 번호 → 그 입력에 대한 마지막 CLI 응답 (턴이 이어지는 동안은 지금까지의 마지막 글)
   for (const x of msgs) if (x.echo && !x.human && x.reply_to && bySeq[x.reply_to]?.echo && bySeq[x.reply_to]?.human) cliLast.set(x.reply_to, x);
+  // 에이전트끼리의 일로 깨어난 턴의 마지막 CLI 글 (보낸 이|답한 메시지 → 마지막 글): 그 흐름에 넣어 접힌 줄에 요약으로 보인다
+  const echoLast = new Map();
+  for (const x of msgs) if (x.echo && !x.human && x.reply_to && bySeq[x.reply_to] && !bySeq[x.reply_to].echo) echoLast.set(x.from + "|" + x.reply_to, x);
   const rootOf = (m) => { let r = m; for (let n = 0; r.reply_to && bySeq[r.reply_to] && n < 100; n++) r = bySeq[r.reply_to]; return r; };
   const kindOf = (m) => {
     if (m.type === "system") return "sys";
     if (m.type === "status" && (m.body || "").startsWith(ASK_PREFIX)) return "human";
     if (m.echo && m.human) return "human"; // CLI 에 사람이 직접 친 말
     if (m.echo && cliLast.get(m.reply_to) === m) return "human"; // 그 말에 대한 마지막 CLI 응답
+    if (m.echo && echoLast.get(m.from + "|" + m.reply_to) === m && kindOf(bySeq[m.reply_to]) === "flow") return "flow"; // 에이전트끼리의 일을 마친 턴의 마지막 글
     if (m.echo || (m.type === "status" && (m.body || "").startsWith("📥"))) return "detail";
     if (m.human) return "human";
     const r = rootOf(m);
@@ -1537,7 +1541,7 @@ function renderChat(scroll) {
     return '<div class="flow"><button type="button"' + (open ? ' class="open"' : "") + ' data-flow="' + root + '" aria-expanded="' + open + '" title="에이전트끼리 주고받은 일 — 눌러서 ' + (open ? "접기" : "본문 보기") + '">' +
       '<span class="fh"><span class="tg">' + (open ? "▾ 펼침" : "▸ 접힘") + "</span>⇄ <b>" + esc(nameOf(r.from)) + (to ? " → " + to : "") + "</b> · " + st +
       ' <span class="cnt">' + list.length + "개 · " + hhmm(last.ts) + "</span></span>" +
-      (open ? "" : '<span class="fs">' + brief(r) + "</span>" + (last !== r ? '<span class="fs"><i>↳ ' + esc(nameOf(last.from)) + " (#" + last.seq + ")</i> " + brief(last) + "</span>" : "")) +
+      (open ? "" : '<span class="fs">' + brief(r) + "</span>" + (last !== r ? '<span class="fs"><i>↳ ' + (last.echo ? "📝 " : "") + esc(nameOf(last.from)) + " (#" + last.seq + ")</i> " + brief(last) + "</span>" : "")) +
       "</button></div>";
   };
   let lastDay = "";
