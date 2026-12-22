@@ -117,7 +117,9 @@ func (g *Gate) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
-		h.Set("Referrer-Policy", "no-referrer")
+		// no-referrer 면 브라우저가 /auth/return 폼 POST 에 Origin: null 을 보내 출처 확인이 늘 실패한다.
+		// same-origin 은 같은 사이트에만 보내고 다른 곳에는 Referer 를 주지 않는다.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("X-Content-Type-Options", "nosniff")
 		mux.ServeHTTP(w, r)
 	})
