@@ -50,7 +50,9 @@ export default {
         if (!card || card.provisional) return // 처음 보는 세션·쓰지 않은 임시 세션은 그대로 둔다
         if (card.room && card.status === "in_room") return // 이미 방에 있음
         // 예전에 쓰던 세션으로 복귀 → 다시 등록 (데몬이 그 방 자리·그때 있던 방으로 돌려보낸다)
-        const reg = await apiAs(agentId(sid), "POST", "/agents", { kind: "opencode", session_id: sid, cwd: process.cwd(), pid: process.pid })
+        // 작업 폴더는 보내지 않는다: 이 TUI 프로세스의 폴더는 세션의 폴더가 아닐 수 있다 (다른 폴더에서 연 창).
+        // 그대로 보내면 카드의 작업 폴더가 바뀌고, 숨김 턴이 그 폴더에서 돌게 된다. 카드에 이미 있는 폴더를 그대로 쓴다
+        const reg = await apiAs(agentId(sid), "POST", "/agents", { kind: "opencode", session_id: sid, pid: process.pid })
         const room = reg?.agent?.room
         if (room) tuiApi?.ui?.toast?.({ message: `ATalk: ${room} 방으로 복귀했습니다`, variant: "info" })
       } catch {}

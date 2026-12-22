@@ -700,7 +700,9 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 			if in.Capabilities != nil {
 				card.Capabilities = slices.Clone(*in.Capabilities)
 			}
-			if in.Cwd != nil {
+			// 세션 시작 때의 임시 등록(훅·플러그인)은 이미 아는 작업 폴더를 바꾸지 않는다: 같은 세션을 다른 폴더의 창에서
+			// 열면 그 창의 폴더가 오는데, 그대로 덮으면 숨김 턴이 엉뚱한 폴더에서 돈다
+			if in.Cwd != nil && (card.Cwd == nil || !in.Provisional) {
 				card.Cwd = in.Cwd
 			}
 			// 살아 있는 PID 는 유지한다 (훅이 찾은 정확한 PID 를 MCP 등이 덮어쓰지 않게)

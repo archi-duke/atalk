@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"atalk/internal/client"
@@ -29,6 +30,13 @@ import (
 )
 
 const headlessMaxText = 20000
+
+// headlessTurnMax 는 숨김 턴 한 번의 제한 시간. 넘으면 프로세스를 끊고 넘긴 메시지를 실패로 기록한다
+// (끝나지 않는 턴이 카드를 계속 "작업 중" 으로 잡아 두지 않게)
+var headlessTurnMax = 2 * time.Hour
+
+// errTurnTimeout 은 숨김 턴이 제한 시간을 넘겨 끊겼을 때.
+var errTurnTimeout = errors.New("숨김 턴이 제한 시간을 넘겨 중단함")
 
 type headlessRunner struct {
 	mu       sync.Mutex
@@ -150,11 +158,22 @@ func runTurn(kind, cwd, sid, prompt, logID, mode string, env map[string]string, 
 	defer f.Close()
 	fmt.Fprintf(f, "\n===== %s 턴 시작 (%s)\n", time.Now().Format(time.RFC3339), strings.Join(args, " "))
 	cmd.Stdout, cmd.Stderr = f, f
+	var timedOut atomic.Bool
 	if err = cmd.Start(); err == nil {
 		if started != nil {
 			started(cmd)
 		}
+		t := time.AfterFunc(headlessTurnMax, func() {
+			timedOut.Store(true)
+			if procs.KillTree(cmd.Process.Pid) != nil {
+				_ = cmd.Process.Kill()
+			}
+		})
 		err = cmd.Wait()
+		t.Stop()
+		if timedOut.Load() {
+			err = fmt.Errorf("%w (%s)", errTurnTimeout, headlessTurnMax)
+		}
 	}
 	fmt.Fprintf(f, "===== %s 턴 끝 (%v)\n", time.Now().Format(time.RFC3339), err)
 	return err
@@ -230,7 +249,8 @@ func (s *Server) runHeadless() {
 		_ = c.Ack(v.ID, read)
 		log.Printf("헤드리스: %s 에 메시지 %d개로 한 턴 실행", v.ID, len(forMe))
 		mode := s.modeFor(v)
-		go func(kind, id, cwd, sid string) {
+		seqs := client.ForMeSeqs(forMe)
+		go func(kind, id, cwd, sid, room string) {
 			err := runTurn(kind, cwd, sid, text, id, mode, nil, func(cmd *exec.Cmd) {
 				s.headless.mu.Lock()
 				s.headless.cmds[id] = cmd
@@ -249,6 +269,11 @@ func (s *Server) runHeadless() {
 			if err != nil && !stopped {
 				log.Printf("헤드리스 턴 실패 (%s): %v", id, err)
 			}
+			if errors.Is(err, errTurnTimeout) { // 끊긴 턴이 처리하던 메시지는 실패로 (방에서 보이게)
+				for _, q := range seqs {
+					_ = c.Log(id, room, q, "failed", err.Error())
+				}
+			}
 			if stopped {
 				log.Printf("헤드리스: %s 의 턴을 사람이 중단함", id)
 			}
@@ -258,7 +283,7 @@ func (s *Server) runHeadless() {
 					log.Printf("헤드리스 → CLI 실패 (%s): %v", id, err)
 				}
 			}
-		}(v.Kind, v.ID, *v.Cwd, v.SessionID)
+		}(v.Kind, v.ID, *v.Cwd, v.SessionID, room)
 	}
 }
 
