@@ -108,6 +108,9 @@ function format(msgs: Msg[], names: Record<string, string>) {
 }
 
 const SPAWN = process.env.ATALK_SPAWN ?? "" // atalk spawn 으로 연 창이면 연결 표식
+// 데몬이 창 없이 실행한 한 턴 (opencode run): 메시지 전달·턴 실행은 데몬이 맡는다. 플러그인은 등록·작업 중 표시만 하고
+// 스스로 메시지를 가져와 세션에 넣지 않는다 (넣으면 턴이 한 번 더 돌고 opencode run 이 끝나지 않는다)
+const HEADLESS = process.env.ATALK_HEADLESS === "1"
 let spawnUsed = false
 
 export const AtalkPlugin: Plugin = async ({ client, directory }) => {
@@ -123,7 +126,7 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
       // 임시 등록: 사람이 이 세션에 입력하거나 방에 들어갈 때 확정되어 그때 이전 세션의 이름표·자리를 넘겨받는다.
       // (시작하자마자 만든 빈 세션이 이전 세션을 밀어내지 않게. 이전 세션이 다시 쓰이면 쓰지 않은 빈 세션 카드는 정리된다)
       const body: any = { kind: "opencode", session_id: sid, cwd: directory, pid: process.pid, provisional: true }
-      if (process.env.ATALK_HEADLESS === "1") { // 데몬이 창 없이 실행한 턴 (opencode run): 턴이 끝나면 프로세스가 없으므로 PID 없이
+      if (HEADLESS) { // 데몬이 창 없이 실행한 턴 (opencode run): 턴이 끝나면 프로세스가 없으므로 PID 없이
         delete body.pid
         body.headless = true
         body.provisional = false
@@ -369,6 +372,7 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
           if (!st) continue
           const res = await apiAs(st.id, "POST", `/agents/${enc(st.id)}/spawn`, { token: SPAWN })
           spawnUsed = true
+          if (HEADLESS) return // 첫 지시는 opencode run 이 이미 받았다 (표식은 등록·방 입장에만)
           await client.tui.publish({ body: { type: "tui.session.select", properties: { sessionID: sid } } as any }).catch(() => {})
           if (res?.prompt) await client.session.prompt({ path: { id: sid }, body: { parts: [{ type: "text", text: res.prompt }] } })
         } catch (e: any) {
@@ -425,7 +429,8 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
     } catch {}
   }
 
-  const timer = setInterval(() => {
+  // 숨김 턴에서는 돌리지 않는다: 긴급 중지는 데몬이 프로세스를 끊고, 받은 메시지는 데몬이 다음 턴으로 넘긴다
+  const timer = HEADLESS ? undefined : setInterval(() => {
     for (const [sid, st] of sessions) if (st.busy) void haltCheck(sid, st)
     for (const sid of sessions.keys()) void pump(sid)
     void adoptResumed()
@@ -461,7 +466,7 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
                 st.echoPending = false
                 await echoReply(p.sessionID, st).catch(() => {})
               }
-              void pump(p.sessionID)
+              if (!HEADLESS) void pump(p.sessionID)
             } else await trackById(p.sessionID)
             break
           }
@@ -542,7 +547,7 @@ export const AtalkPlugin: Plugin = async ({ client, directory }) => {
       output.env.ATALK_AGENT = agentId(input.sessionID)
     },
     dispose: async () => {
-      clearInterval(timer)
+      if (timer) clearInterval(timer)
       for (const st of sessions.values()) await apiAs(st.id, "POST", `/agents/${enc(st.id)}/away`, { reason: "opencode_exit" }).catch(() => {})
     },
   }

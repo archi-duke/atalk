@@ -247,6 +247,21 @@ func TestAwayGraceExpire(t *testing.T) {
 	}
 }
 
+// 같은 세션을 다른 폴더의 창에서 열어 임시 등록이 와도 카드의 작업 폴더는 그대로 (숨김 턴이 그 폴더에서 돈다)
+func TestProvisionalKeepsCwd(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	id := ok(c.Register(RegisterInput{Kind: "opencode", SessionID: "ses1", Cwd: s("D:/survey"), Provisional: true})).Agent.ID
+	ok(c.Register(RegisterInput{Kind: "opencode", SessionID: "ses1", Cwd: s("D:/atalk"), Provisional: true}))
+	if v := ok(c.GetAgent(id)); v.Cwd == nil || *v.Cwd != "D:/survey" {
+		t.Fatalf("provisional overwrote cwd: %v", v.Cwd)
+	}
+	ok(c.Register(RegisterInput{Kind: "opencode", SessionID: "ses1", Cwd: s("D:/moved")}))
+	if v := ok(c.GetAgent(id)); *v.Cwd != "D:/moved" {
+		t.Fatalf("explicit register should set cwd: %v", *v.Cwd)
+	}
+}
+
 func TestTakeover(t *testing.T) {
 	e := newEnv(t)
 	c := e.core()
