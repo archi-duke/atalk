@@ -160,6 +160,10 @@ type Config struct {
 	DefaultMaxMessages *int `json:"default_max_messages,omitempty"`
 	// PageSize 는 웹 화면이 방을 열 때 받는 최근 메시지 수이자, 위로 올릴 때 더 불러오는 단위 (10 ~ 1000). 없으면 100.
 	PageSize *int `json:"page_size,omitempty"`
+	// Summarize 가 false 면 상세 보기를 끈 웹 화면에서 에이전트끼리 주고받은 긴 메시지를 LLM 으로 요약하지 않음 (앞부분만 보임). 없으면 켜짐.
+	Summarize *bool `json:"summarize,omitempty"`
+	// SummaryModels 는 요약에 쓸 모델 (에이전트 종류 → 모델 이름). 없으면 종류별 기본 (server.SummaryModels).
+	SummaryModels map[string]string `json:"summary_models,omitempty"`
 	// TrashRetentionDays 는 삭제한 방(trash/)을 보관하는 날 수. 0 이면 자동으로 비우지 않음. 없으면 30.
 	TrashRetentionDays *int `json:"trash_retention_days,omitempty"`
 	// AutoResume 이 false 면 새 세션이 이전 세션 자리를 자동으로 이어받지 않음. 없으면 켜짐.

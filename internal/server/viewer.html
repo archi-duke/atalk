@@ -268,13 +268,17 @@
   .sys { text-align:center; margin:6px 0; }
   .sys span + span { margin-left:4px; }
   .flow { text-align:center; margin:6px 0; }
-  .flow button { font:inherit; font-size:12px; color:var(--muted); background:var(--sys-bg); border:1px dashed var(--line, #ccc); border-radius:12px; padding:3px 12px; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .flow button { font:inherit; font-size:12px; color:var(--muted); background:var(--sys-bg); border:1px dashed var(--line, #ccc); border-radius:12px; padding:3px 12px; cursor:pointer; max-width:min(760px, 100%); overflow:hidden; text-align:left; }
+  .flow .fh { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; }
+  .flow .fs { display:block; margin-top:2px; color:var(--fg); opacity:.85; line-height:1.45; overflow-wrap:anywhere; }
+  .flow .fs i { font-style:normal; color:var(--muted); }
+  .flow .sum::before { content:"✨ "; opacity:.7; }
   .flow button:hover { color:inherit; border-style:solid; }
   .flow .st.ok { color:#2e7d32; } .flow .st.run { color:var(--task); }
   .flow .cnt { opacity:.8; }
   .flow .tg { display:inline-block; font-weight:600; color:var(--task); margin-right:6px; }
   .flow button.open { border-style:solid; border-color:var(--task); color:inherit; }
-  .flow.end button { padding:1px 10px; font-size:11px; }
+  .flow.end button { padding:1px 10px; font-size:11px; text-align:center; }
   .m.inflow { border-left:3px solid var(--task); padding-left:6px; margin-left:4px; background:color-mix(in srgb, var(--task) 5%, transparent); }
   #pins { padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; gap:4px; }
   #pins button { font:inherit; font-size:13px; text-align:left; background:#fff4e0; color:#7a4a00; border:1px solid #f0c27a; border-radius:8px; padding:5px 10px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -461,7 +465,7 @@
     <div class="chat-head" id="head" hidden>
       <button class="back" id="back" aria-label="뒤로">‹</button>
       <div class="grow"><h2 id="title"></h2><div class="sub" id="sub"></div><div class="purpose" id="purpose" hidden></div></div>
-      <label class="notes-tg" title="꺼 두면 사람이 봐야 할 메시지만 보이고, 에이전트끼리 주고받은 일은 진행 상태 한 줄로 접힙니다. 켜면 에이전트끼리의 본문, CLI 기록(창에 직접 친 말과 응답·작업 중간 글), 접수 알림까지 모두 보입니다"><input type="checkbox" id="showNotes"> 상세 보기</label>
+      <label class="notes-tg" title="꺼 두면 사람이 봐야 할 메시지만 보이고, 에이전트끼리 주고받은 일은 진행 상태와 요약(긴 메시지는 LLM 이 맥락만 남긴 것)으로 접힙니다. 켜면 에이전트끼리의 본문, CLI 기록(창에 직접 친 말과 응답·작업 중간 글), 접수 알림까지 모두 보입니다"><input type="checkbox" id="showNotes"> 상세 보기</label>
       <select id="view" title="누구의 시점으로 볼지 (오른쪽 말풍선)"></select>
       <div class="menu-wrap" id="menuWrap"><button class="btn" id="menuBtn" title="방 메뉴" aria-haspopup="true">⋯</button>
         <div class="menu" id="menu" hidden>
@@ -595,6 +599,12 @@
           <label class="f"><input type="checkbox" id="sAccept"> 같은 PC 에서 대기 중인 에이전트는 초대하면 바로 입장 (다른 방에 있으면 수락해야 옮김)</label>
         </section>
         <section>
+          <h3>간단히 보기</h3>
+          <label class="f"><input type="checkbox" id="sSum"> 상세 보기를 끈 화면에서, 에이전트끼리 주고받은 긴 메시지를 LLM 으로 요약해 맥락만 보이기</label>
+          <div class="f"><span>요약 모델</span>Claude Code <input type="text" id="sSumM-claude-code" placeholder="haiku" style="width:110px"> Codex <input type="text" id="sSumM-codex" placeholder="gpt-6-luna" style="width:110px"> opencode <input type="text" id="sSumM-opencode" placeholder="기본 모델" style="width:150px"></div>
+          <p class="note">메시지를 쓴 에이전트와 같은 종류의 CLI 를 그 종류의 저렴한 모델로, 도구 없이 이 PC 에서 부릅니다 (그 CLI 의 구독·사용량을 씀). 이 PC 에 그 CLI 가 없으면 Claude Code → Codex → opencode 순으로 있는 것을 씁니다. 모델을 비워 두면 기본값 (opencode 는 opencode 에 정한 기본 모델, 예: <code>opencode/big-pickle</code>). 한 번 만든 요약은 저장해 다시 씁니다. 끄면 앞부분만 보입니다.</p>
+        </section>
+        <section>
           <h3>자동 정리</h3>
           <div class="f"><span>자리 비움 후 자동 퇴장</span><input type="number" id="sGrace" min="1" placeholder="30"> 분
             <label><input type="checkbox" id="sGraceOff"> 퇴장시키지 않음</label></div>
@@ -678,6 +688,9 @@ let tab = "rooms", selected = null, agents = {}, rooms = [], previews = {}, room
 let viewer = localGet("atalk.viewer") || "human";
 let showNotes = localGet("atalk.detail") === "1"; // 상세 보기 (기본: 꺼짐 — 사람이 봐야 할 메시지만, 에이전트끼리의 일은 한 줄로)
 const flowOpen = new Set(); // 펼친 에이전트끼리 흐름 (첫 메시지 번호)
+// 간단히 보기 요약 (summary.go): 접힌 흐름 줄의 긴 메시지는 LLM 이 맥락만 남긴 요약으로. 키는 "방|번호"
+const sumCache = new Map(), sumPend = new Set(), sumNo = new Set();
+let sumOff = false, sumBusy = false, sumTimer = 0;
 
 function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
@@ -1409,6 +1422,21 @@ $("#msgs").addEventListener("click", (e) => {
   const fa = e.target.closest("[data-focus-agent]");
   if (fa) focusAgent(fa.dataset.focusAgent);
 });
+// askSummaries 는 흐름 줄에 보일 요약을 받는다: 만든 것은 바로 다시 그리고, 만드는 중이면 잠시 뒤 다시 묻는다
+function askSummaries(rid, seqs) {
+  if (sumBusy) return; // 가는 중인 요청이 끝나면 다음 그리기에서
+  sumBusy = true;
+  const keyOf = (q) => rid + "|" + q;
+  send("POST", "/rooms/" + encodeURIComponent(rid) + "/summaries", { seqs }).then((r) => {
+    if (r.off) { sumOff = true; return; }
+    const got = Object.entries(r.summaries || {});
+    for (const [q, t] of got) sumCache.set(keyOf(q), t);
+    for (const q of r.pending || []) sumPend.add(keyOf(q));
+    for (const q of seqs) if (!sumCache.has(keyOf(q)) && !sumPend.has(keyOf(q))) sumNo.add(keyOf(q)); // 짧거나 실패 → 앞부분 그대로
+    if (sumPend.size && !sumTimer) sumTimer = setTimeout(() => { sumTimer = 0; sumPend.clear(); if (chat) renderChat(false); }, 4000);
+    if (got.length && chat?.room?.room_id === rid) renderChat(false);
+  }).catch(() => { for (const q of seqs) sumNo.add(keyOf(q)); }).finally(() => { sumBusy = false; });
+}
 function renderChat(scroll) {
   const box = $("#msgs");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
@@ -1491,6 +1519,14 @@ function renderChat(scroll) {
       shown.push(m);
     }
   }
+  const want = []; // 요약을 받아야 할 메시지 번호
+  const brief = (m) => { // 흐름 줄의 본문: 짧으면 그대로, 길면 요약 (만드는 중이면 앞부분)
+    const t = clean(m.body).replace(/\s+/g, " ").trim(), k = room.room_id + "|" + m.seq;
+    if (t.length <= 120) return esc(t);
+    if (sumCache.has(k)) return '<span class="sum" title="LLM 요약 — 원문은 눌러서 펼치기">' + esc(sumCache.get(k)) + "</span>";
+    if (!DATA && !sumOff && !sumNo.has(k) && !sumPend.has(k) && !want.includes(m.seq)) want.push(m.seq);
+    return esc(t.slice(0, 90)) + "…";
+  };
   const flowLine = (root, list) => {
     const r = bySeq[root] || list[0], last = list[list.length - 1];
     const to = (r.to || []).filter((t) => t !== r.from).map((t) => esc(nameOf(t))).join(", ");
@@ -1499,8 +1535,10 @@ function renderChat(scroll) {
       : r.type === "result" ? '<span class="st ok">✓ 결과</span>' : '<span class="st">💬 대화</span>';
     const open = flowOpen.has(root);
     return '<div class="flow"><button type="button"' + (open ? ' class="open"' : "") + ' data-flow="' + root + '" aria-expanded="' + open + '" title="에이전트끼리 주고받은 일 — 눌러서 ' + (open ? "접기" : "본문 보기") + '">' +
-      '<span class="tg">' + (open ? "▾ 펼침" : "▸ 접힘") + "</span>⇄ <b>" + esc(nameOf(r.from)) + (to ? " → " + to : "") + "</b> · " + esc(clean(r.body).replace(/\s+/g, " ").slice(0, 60)) + " · " + st +
-      ' <span class="cnt">' + list.length + "개 · " + hhmm(last.ts) + "</span></button></div>";
+      '<span class="fh"><span class="tg">' + (open ? "▾ 펼침" : "▸ 접힘") + "</span>⇄ <b>" + esc(nameOf(r.from)) + (to ? " → " + to : "") + "</b> · " + st +
+      ' <span class="cnt">' + list.length + "개 · " + hhmm(last.ts) + "</span></span>" +
+      (open ? "" : '<span class="fs">' + brief(r) + "</span>" + (last !== r ? '<span class="fs"><i>↳ ' + esc(nameOf(last.from)) + " (#" + last.seq + ")</i> " + brief(last) + "</span>" : "")) +
+      "</button></div>";
   };
   let lastDay = "";
   shown.forEach((m, i, arr) => {
@@ -1557,6 +1595,7 @@ function renderChat(scroll) {
     if (keys.length > prev.keys.length) box.insertAdjacentHTML("beforeend", htmls.slice(prev.keys.length).join(""));
   } else box.innerHTML = htmls.join("");
   lastChat = { room: room.room_id, keys, htmls, bySeq };
+  if (want.length) askSummaries(room.room_id, want);
   // 답을 기다리는 질문·확인(🙋)은 방 위쪽에 고정 — 답하거나 CLI 창에서 답하면 사라진다. 누르면 그 카드로
   const pins = DATA ? [] : room.members.map((x) => {
     if (!agents[x.agent]?.needs_input) return null;
@@ -2106,7 +2145,7 @@ function renderReplying() {
 }
 async function loadAlias() {
   if (DATA) return;
-  try { const cfg = (await j("/config")).config || {}; alias = cfg.user || "사용자"; PAGE = cfg.page_size || 100; } catch {}
+  try { const cfg = (await j("/config")).config || {}; alias = cfg.user || "사용자"; PAGE = cfg.page_size || 100; sumOff = cfg.summarize === false; } catch {}
 }
 const ta = $("#text");
 // 입력창 높이를 글에 맞춘다. 숨겨진 동안(방 전환 중 등)에는 scrollHeight 가 0 이라 재면 높이가 0 으로 굳으므로 재지 않는다
@@ -2237,6 +2276,8 @@ document.querySelectorAll("#stabs button").forEach((b) => (b.onclick = () => {
   document.querySelectorAll(".settings .pane").forEach((p) => (p.hidden = p.dataset.p !== b.dataset.p));
   if (b.dataset.p === "integ") loadInteg();
 }));
+const SUM_KINDS = ["claude-code", "codex", "opencode"];
+const sumModels = () => { const o = {}; for (const k of SUM_KINDS) { const v = $("#sSumM-" + k).value.trim(); if (v) o[k] = v; } return Object.keys(o).length ? o : null; };
 const numField = (v, el, off) => { $(off).checked = v === 0; $(el).value = v ? v : ""; $(el).disabled = v === 0; };
 const numVal = (el, off) => ($(off).checked ? 0 : $(el).value ? Number($(el).value) : null);
 async function openSettings() {
@@ -2258,6 +2299,8 @@ async function openSettings() {
   $("#sEchoFinal").disabled = !$("#sEcho").checked;
   $("#sEcho").onchange = () => { $("#sEchoFinal").disabled = !$("#sEcho").checked; }; // 기록을 끄면 하위 옵션도 의미 없음
   $("#sAccept").checked = cfg.auto_accept_invites !== false;
+  $("#sSum").checked = cfg.summarize !== false;
+  for (const k of SUM_KINDS) $("#sSumM-" + k).value = (cfg.summary_models || {})[k] || "";
   numField(cfg.away_grace_min, "#sGrace", "#sGraceOff");
   numField(cfg.offline_ttl_hours, "#sTtl", "#sTtlOff");
   numField(cfg.spawn_ttl_hours, "#sSpawnTtl", "#sSpawnTtlOff");
@@ -2292,13 +2335,14 @@ $("#setForm").onsubmit = async (e) => {
   const next = { ...cfg, user: $("#sUser").value.trim(), machine_name: $("#sMachine").value.trim() || null,
     away_grace_min: numVal("#sGrace", "#sGraceOff"), offline_ttl_hours: numVal("#sTtl", "#sTtlOff"), spawn_ttl_hours: numVal("#sSpawnTtl", "#sSpawnTtlOff"), spawn_keep: $("#sSpawnKeep").checked ? null : false, trash_retention_days: numVal("#sTrashDays", "#sTrashOff"),
     default_max_messages: $("#sLimit").value ? Number($("#sLimit").value) : null, page_size: $("#sPage").value ? Number($("#sPage").value) : null,
-    auto_resume: $("#sResume").checked ? null : false, echo_prompts: $("#sEcho").checked ? null : false, echo_final_only: $("#sEchoFinal").checked ? true : null, auto_accept_invites: $("#sAccept").checked ? null : false };
+    auto_resume: $("#sResume").checked ? null : false, echo_prompts: $("#sEcho").checked ? null : false, echo_final_only: $("#sEchoFinal").checked ? true : null, auto_accept_invites: $("#sAccept").checked ? null : false, summarize: $("#sSum").checked ? null : false, summary_models: sumModels() };
   for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
   try {
     await fetch("/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) })
       .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error?.message || "저장 실패"); });
     savePrefs();
     alias = next.user || "사용자"; PAGE = next.page_size || 100;
+    sumOff = next.summarize === false; sumNo.clear();
     dlg.close();
     if (chat) renderChat(false);
   } catch (err) { $("#setMsg").textContent = err.message; }

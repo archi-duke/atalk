@@ -36,6 +36,8 @@ type Store interface {
 	Messages(room string, after, limit int) []Message // limit <= 0 이면 전부
 	MessagesBefore(room string, before, limit int) []Message // before 보다 앞의 마지막 limit 개 (before <= 0 이면 가장 최근 것들), 번호 순
 	MessagesBySeq(room string, seqs []int) map[int]Message
+	Summaries(room string, seqs []int) map[int]string // 간단히 보기 요약 (summary.go)
+	PutSummary(room string, seq int, text string)
 
 	AppendLog(room string, e LogEntry)
 	Logs(room, agent string) []LogEntry // agent 가 "" 이면 방 전체 (시간순)
@@ -73,6 +75,7 @@ CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY AUTOINCREMENT, trash_id I
 CREATE INDEX IF NOT EXISTS logs_room_agent ON logs(trash_id, room, agent);
 CREATE TABLE IF NOT EXISTS membership_events(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS names(id TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS summaries(room TEXT NOT NULL, seq INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY(room, seq));
 CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, deleted_at TEXT NOT NULL, room TEXT NOT NULL);
 `
 
@@ -275,6 +278,7 @@ func (s *sqliteStore) PutRemoteTokens(t map[string]RemoteToken) { s.setMeta("rem
 func (s *sqliteStore) PruneMessages(room string, upTo int) {
 	s.exec("DELETE FROM messages WHERE trash_id = 0 AND room = ? AND seq <= ?", room, upTo)
 	s.exec("DELETE FROM logs WHERE trash_id = 0 AND room = ? AND seq <= ?", room, upTo)
+	s.exec("DELETE FROM summaries WHERE room = ? AND seq <= ?", room, upTo)
 }
 
 func (s *sqliteStore) AppendMessage(m Message) {
@@ -318,6 +322,31 @@ func (s *sqliteStore) MessagesBefore(room string, before, limit int) []Message {
 	rows, err := s.x().Query("SELECT data FROM (SELECT data, seq FROM messages WHERE trash_id = 0 AND room = ? AND seq < ? ORDER BY seq DESC LIMIT ?) ORDER BY seq", room, before, max(1, limit))
 	must(err)
 	return scanMessages(rows)
+}
+
+func (s *sqliteStore) Summaries(room string, seqs []int) map[int]string {
+	out := map[int]string{}
+	if len(seqs) == 0 {
+		return out
+	}
+	args := []any{room}
+	for _, q := range seqs {
+		args = append(args, q)
+	}
+	rows, err := s.x().Query("SELECT seq, text FROM summaries WHERE room = ? AND seq IN ("+strings.TrimSuffix(strings.Repeat("?,", len(seqs)), ",")+")", args...)
+	must(err)
+	defer rows.Close()
+	for rows.Next() {
+		var q int
+		var t string
+		must(rows.Scan(&q, &t))
+		out[q] = t
+	}
+	return out
+}
+
+func (s *sqliteStore) PutSummary(room string, seq int, text string) {
+	s.exec("INSERT INTO summaries(room, seq, text) VALUES(?, ?, ?) ON CONFLICT(room, seq) DO UPDATE SET text = excluded.text", room, seq, text)
 }
 
 func (s *sqliteStore) MessagesBySeq(room string, seqs []int) map[int]Message {
@@ -376,6 +405,7 @@ func (s *sqliteStore) TrashRoom(r *Room, at string) int64 {
 	s.exec("UPDATE messages SET trash_id = ? WHERE trash_id = 0 AND room = ?", id, r.RoomID)
 	s.exec("UPDATE logs SET trash_id = ? WHERE trash_id = 0 AND room = ?", id, r.RoomID)
 	s.exec("DELETE FROM cursors WHERE room = ?", r.RoomID)
+	s.exec("DELETE FROM summaries WHERE room = ?", r.RoomID) // 같은 이름으로 다시 만든 방에 옛 요약이 붙지 않게
 	s.exec("DELETE FROM rooms WHERE id = ?", r.RoomID)
 	return id
 }

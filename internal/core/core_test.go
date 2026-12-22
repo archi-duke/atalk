@@ -706,6 +706,15 @@ func TestSettingsConfig(t *testing.T) {
 	if _, err := c.SetConfig(Config{PageSize: i(5)}); err == nil {
 		t.Fatal("보기 단위는 10 이상")
 	}
+	if _, err := c.SetConfig(Config{SummaryModels: map[string]string{"codex": "x & calc"}}); err == nil {
+		t.Fatal("셸 글자가 든 모델 이름은 거부해야 함")
+	}
+	if _, err := c.SetConfig(Config{SummaryModels: map[string]string{"gemini": "x"}}); err == nil {
+		t.Fatal("모르는 종류는 거부해야 함")
+	}
+	if cfg := ok(c.SetConfig(Config{SummaryModels: map[string]string{"opencode": "opencode/big-pickle"}})); cfg.SummaryModels["opencode"] != "opencode/big-pickle" {
+		t.Fatal(cfg)
+	}
 	if cfg := ok(c.SetConfig(Config{PageSize: i(50)})); *cfg.PageSize != 50 {
 		t.Fatal("보기 단위 저장")
 	}

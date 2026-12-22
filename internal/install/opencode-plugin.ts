@@ -111,6 +111,7 @@ const SPAWN = process.env.ATALK_SPAWN ?? "" // atalk spawn 으로 연 창이면 
 let spawnUsed = false
 
 export const AtalkPlugin: Plugin = async ({ client, directory }) => {
+  if (process.env.ATALK_NOHOOK === "1") return {} // 데몬이 부른 보조 실행 (요약 등): 에이전트로 등록하지 않는다
   const sessions = new Map<string, State>()
   const pendingTrack = new Set<string>()
 
