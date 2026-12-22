@@ -659,6 +659,31 @@ atalk remote web admin 내계정@gmail.com
 - 인증 서버가 꺼졌을 때는 `/login` 에서 1회용 코드로 들어갑니다. 끄기: `atalk remote web auth off`
 - 인증 서버의 서명 키(`auth-server/signing-key.pem`)가 새면 믿는 모든 PC 가 위험합니다. 지우고 다시 켜면 새 키가 만들어지고, 각 PC 에서 `atalk remote web auth` 를 다시 실행해야 합니다.
 
+#### 다른 웹 서비스 앞에 인증 서버 로그인 씌우기 (auth-gate)
+
+ATalk 이 아닌 웹 서비스(예: 사내 셸)를 밖에 열 때, 게이트웨이(Caddy)의 `forward_auth` 로 **인증 서버 로그인을 앞단에** 씌웁니다. 확인서를 검증하고 허용 명단의 이메일이면 서명한 쿠키(기본 12시간)를 줍니다. 서버에 세션을 두지 않아 다시 띄워도 로그인이 유지됩니다.
+
+```bash
+atalk auth-gate set https://archi-duke.ddns.net:4443 --broker https://archi-duke.ddns.net --allow 내계정@gmail.com   # 공개키는 인증 서버에서 받음
+atalk auth-gate                                                                                                     # 127.0.0.1:7431 (Caddy 뒤)
+```
+
+```caddyfile
+archi-duke.ddns.net:4443 {
+	handle /auth/return { reverse_proxy 127.0.0.1:7431 }
+	handle /_gate/* { reverse_proxy 127.0.0.1:7431 }
+	handle {
+		forward_auth 127.0.0.1:7431 { uri /_gate/verify }
+		reverse_proxy 내부_서비스:포트 { flush_interval -1 }
+	}
+}
+```
+
+- 로그인이 없을 때 화면 요청(`Accept: text/html`)은 로그인으로 보내고, API·자산 요청은 401 만 줍니다.
+- 로그아웃: `/_gate/logout`. 명단에서 빼면 이미 받은 쿠키도 다음 요청부터 막힙니다.
+- 인증 서버가 확인서를 `ORIGIN/auth/return` 으로 돌려주므로, 뒤의 서비스는 이 경로를 쓰면 안 됩니다.
+- 쿠키 서명 키는 설정 파일(`auth-gate/config.json`, 0600)에 있습니다. 새면 지우고 `auth-gate set` 을 다시 하세요 (모두 다시 로그인).
+
 #### 사내 SSO 로 로그인 (ADFS/MobilAve 계약)
 
 사내망에서는 구글 대신 **사내 SSO**(ADFS/MobilAve 계약 2.0.0 — GoJIRA 와 같은 방식)로 로그인할 수 있습니다. 클라이언트 등록이나 보안 비밀 없이 SSO 주소만 있으면 됩니다.
