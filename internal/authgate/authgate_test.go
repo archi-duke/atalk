@@ -184,3 +184,14 @@ func TestRemovedFromAllowList(t *testing.T) {
 		t.Errorf("명단에서 빠진 뒤 %d", v.Code)
 	}
 }
+
+// 브라우저는 Referrer-Policy: no-referrer 인 화면의 폼 POST 에 Origin: null 을 보낸다 (Fetch 명세).
+// 로그인 화면은 같은 출처에 Origin 을 보내는 정책이어야 한다.
+func TestReturnPageReferrerPolicyKeepsOrigin(t *testing.T) {
+	g := &Gate{Origin: "https://gate.example", Broker: "https://broker.example"}
+	rec := httptest.NewRecorder()
+	g.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/auth/return", nil))
+	if p := rec.Header().Get("Referrer-Policy"); p == "no-referrer" || p == "" {
+		t.Fatalf("Referrer-Policy = %q, 같은 출처에 Origin 이 가야 함", p)
+	}
+}
