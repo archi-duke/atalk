@@ -271,8 +271,8 @@ func (c *Client) LoginDone(ok bool) error {
 }
 
 // BgStart 는 백그라운드로 걸어 둔 작업을 알린다. BgDone 은 끝난 작업(all 이면 전부)을 지운다.
-func (c *Client) BgStart(id, task, text string) error {
-	return c.call("POST", "/agents/"+esc(id)+"/background", map[string]any{"start": map[string]any{"id": task, "text": text}}, nil, 0)
+func (c *Client) BgStart(id, task, text, output string) error {
+	return c.call("POST", "/agents/"+esc(id)+"/background", map[string]any{"start": map[string]any{"id": task, "text": text, "output": output}}, nil, 0)
 }
 
 func (c *Client) BgDone(id string, tasks []string, all bool) error {

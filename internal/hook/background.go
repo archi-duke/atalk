@@ -15,27 +15,31 @@ import (
 // 시작: PostToolUse 의 도구 결과에 백그라운드 작업 번호가 있으면 (Bash run_in_background → backgroundTaskId,
 // 백그라운드 에이전트 → status "async_launched" + agentId). Monitor 는 계속 지켜보는 감시라 넣지 않는다.
 // 끝: Claude Code 가 transcript 에 남기는 완료 알림 (<task-notification> 의 <task-id> 와 <status>) 을 응답 끝에서 찾는다.
+// 서브에이전트가 건 작업은 넣지 않는다: 본 세션은 그 서브에이전트(백그라운드 에이전트로 따로 잡힘)를 기다리는 것이고,
+// 서브에이전트가 끝나면 Claude Code 가 그 작업을 완료 알림 없이 끝내(출력 끝에 [killed]) 카드에 계속 남았다.
+// 완료 알림 없이 끝난 작업은 출력 파일 끝의 [killed] 로도 알아본다.
 
 // bgStartOf 는 도구 결과에서 백그라운드 작업 번호와 화면에 보일 한 줄을 찾는다.
-func bgStartOf(in Input) (id, text string) {
-	if len(in.ToolResponse) == 0 {
-		return "", ""
+func bgStartOf(in Input) (id, text, output string) {
+	if len(in.ToolResponse) == 0 || in.AgentID != "" {
+		return "", "", ""
 	}
 	var r struct {
-		BackgroundTaskID string `json:"backgroundTaskId"`
-		Status           string `json:"status"`
-		AgentID          string `json:"agentId"`
+		BackgroundTaskID     string `json:"backgroundTaskId"`
+		BackgroundOutputPath string `json:"backgroundOutputPath"`
+		Status               string `json:"status"`
+		AgentID              string `json:"agentId"`
 	}
 	if json.Unmarshal(in.ToolResponse, &r) != nil {
-		return "", ""
+		return "", "", ""
 	}
 	switch {
 	case r.BackgroundTaskID != "":
-		id = r.BackgroundTaskID
+		id, output = r.BackgroundTaskID, r.BackgroundOutputPath
 	case r.Status == "async_launched" && r.AgentID != "":
 		id = r.AgentID
 	default:
-		return "", ""
+		return "", "", ""
 	}
 	var ti struct {
 		Description string `json:"description"`
@@ -44,7 +48,7 @@ func bgStartOf(in Input) (id, text string) {
 	if text = strings.TrimSpace(ti.Description); text == "" {
 		text = toolDoing(in)
 	}
-	return id, text
+	return id, text, output
 }
 
 // bgStoppedOf: TaskStop(예전 이름 KillShell)으로 직접 끈 백그라운드 작업 번호. 이렇게 끄면 완료 알림(<task-notification>)이
@@ -110,11 +114,32 @@ func bgCheckDone(c *client.Client, id string, in Input) {
 	done := bgFinished(in.TranscriptPath)
 	var hit []string
 	for _, t := range a.Background {
-		if slices.Contains(done, t.ID) {
+		if slices.Contains(done, t.ID) || bgKilled(t.Output) {
 			hit = append(hit, t.ID)
 		}
 	}
 	if len(hit) > 0 {
 		_ = c.BgDone(id, hit, false)
 	}
+}
+
+// bgKilledMark: Claude Code 가 강제로 끝낸 작업의 출력 끝 (서브에이전트가 끝날 때 등, 완료 알림이 남지 않음).
+const bgKilledMark = "[killed]"
+
+// bgKilled: 출력 파일이 [killed] 로 끝나면 강제로 끝난 작업이다. 파일이 없거나 읽지 못하면 모른다(false).
+func bgKilled(path string) bool {
+	if path == "" {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	const tail = 256
+	if st, err := f.Stat(); err == nil && st.Size() > tail {
+		_, _ = f.Seek(st.Size()-tail, io.SeekStart)
+	}
+	b, err := io.ReadAll(f)
+	return err == nil && strings.HasSuffix(strings.TrimSpace(string(b)), bgKilledMark)
 }
