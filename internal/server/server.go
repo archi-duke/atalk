@@ -66,6 +66,7 @@ type Server struct {
 	headless     headlessRunner              // 창 없이 도는 에이전트 (headless.go)
 	approvals    approvals                   // 헤드리스 허가 요청 (approval.go)
 	summary      summarizer                  // 간단히 보기 요약 (summary.go)
+	askJ         askJudge                    // 질문 카드 판정 (ask_judge.go)
 }
 
 func New(opts Options) (*Server, error) {
@@ -243,6 +244,7 @@ func (s *Server) routes() http.Handler {
 	s.remoteAdminRoutes(h)
 	s.approvalRoutes(h)
 	h("POST /rooms/{r}/summaries", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.summaries(r) })
+	h("POST /agents/{id}/auto-ask", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.postAutoAsk(r) })
 	h("GET /names", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		names, err := c.Names()
 		return map[string]any{"names": names}, err
@@ -718,7 +720,7 @@ func (s *Server) routes() http.Handler {
 		}
 		msg, err := c.Post(b.Agent, r.PathValue("r"), b.PostInput)
 		if err == nil {
-			askIfRequest(c, msg)
+			s.askIfRequest(msg)
 		}
 		return map[string]any{"message": msg}, err
 	})
@@ -990,18 +992,12 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = enc.Encode(v)
 }
 
-// askIfRequest: 에이전트가 자기 사람에게 보낸 답(--to 자기)에 사람이 할 일·결정을 부탁하는 문장이 있으면 질문 카드(🙋)를 올린다.
-// atalk ask 없이 "…라고 해 주시면 됩니다", "머지는 말씀 주시면 하겠습니다" 처럼 글로만 부탁하면 사람이 놓치기 때문 (턴을 이어 가도 카드는 남음).
-func askIfRequest(c *core.Atalk, m core.Message) {
+// askIfRequest: 에이전트가 자기 사람에게 보낸 답(--to 자기)이 사람에게 묻거나 할 일·결정을 부탁하면 질문 카드(🙋)를 올린다.
+// atalk ask 없이 "…라고 해 주시면 됩니다", "머지할까요?" 처럼 글로만 물으면 사람이 놓치기 때문 (턴을 이어 가도 카드는 남음).
+// 묻는 것인지는 LLM 이 판단한다 (ask_judge.go).
+func (s *Server) askIfRequest(m core.Message) {
 	if m.Echo || m.Human != "" || (m.Type != "result" && m.Type != "chat") || len(m.To) != 1 || m.To[0] != m.From {
 		return
 	}
-	q := core.HumanRequest(m.Body)
-	if q == "" {
-		return
-	}
-	if a, err := c.GetAgent(m.From); err != nil || a.NeedsInput != "" {
-		return
-	}
-	_ = c.Ask(m.From, q, nil)
+	s.autoAsk(m.From, m.Body, false)
 }

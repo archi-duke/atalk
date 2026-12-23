@@ -241,13 +241,29 @@ func opencodeExe() (string, error) {
 	return exe, nil
 }
 
-// cliSummary 는 그 종류의 CLI 로 요약 한 건을 만든다. 빈 작업 폴더에서, 도구·훅(ATALK_NOHOOK)·세션 기록 없이.
+// cliSummary 는 그 종류의 CLI 로 요약 한 건을 만든다.
 func cliSummary(kind, model, body string) (string, error) {
+	out, err := cliRun(kind, model, summaryPrompt, summaryInput(body), summaryTimeout)
+	if err != nil {
+		return "", err
+	}
+	text := strings.Join(strings.Fields(out), " ")
+	if text == "" {
+		return "", errors.New(kind + ": 빈 요약")
+	}
+	if r := []rune(text); len(r) > summaryMaxOut {
+		text = string(r[:summaryMaxOut]) + "…"
+	}
+	return text, nil
+}
+
+// cliRun 은 그 종류의 CLI 를 지시문(system)과 입력으로 한 번 창 없이 실행하고 답한 글을 돌려준다 (요약·질문 판정).
+// 빈 작업 폴더에서, 도구·훅(ATALK_NOHOOK)·세션 기록 없이.
+func cliRun(kind, model, system, input string, timeout time.Duration) (string, error) {
 	dir := filepath.Join(os.TempDir(), "atalk-summary")
 	_ = os.MkdirAll(dir, 0o755)
-	ctx, cancel := context.WithTimeout(context.Background(), summaryTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	input := summaryInput(body)
 	var cmd *exec.Cmd
 	outFile := ""
 	switch kind {
@@ -256,7 +272,7 @@ func cliSummary(kind, model, body string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		args := []string{"-p", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project", "--system-prompt", summaryPrompt}
+		args := []string{"-p", "--tools", "", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project", "--system-prompt", system}
 		if model != "" {
 			args = append(args, "--model", model)
 		}
@@ -279,7 +295,7 @@ func cliSummary(kind, model, body string) (string, error) {
 			return "", err
 		}
 		cmd = exec.CommandContext(ctx, c.Path, c.Args[1:]...)
-		cmd.Stdin = strings.NewReader(summaryPrompt + "\n\n--- 메시지 ---\n" + input)
+		cmd.Stdin = strings.NewReader(system + "\n\n--- 메시지 ---\n" + input)
 	case "opencode":
 		exe, err := opencodeExe()
 		if err != nil {
@@ -289,9 +305,9 @@ func cliSummary(kind, model, body string) (string, error) {
 		if model != "" {
 			args = append(args, "-m", model)
 		}
-		cmd = exec.CommandContext(ctx, exe, append(args, summaryPrompt+"\n\n--- 메시지 ---\n"+input)...)
+		cmd = exec.CommandContext(ctx, exe, append(args, system+"\n\n--- 메시지 ---\n"+input)...)
 	default:
-		return "", errors.New(kind + " 로는 요약할 수 없음")
+		return "", errors.New(kind + " CLI 는 쓸 수 없음")
 	}
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "ATALK_NOHOOK=1")
@@ -310,14 +326,7 @@ func cliSummary(kind, model, body string) (string, error) {
 			out = b
 		}
 	}
-	text := strings.Join(strings.Fields(ansiRe.ReplaceAllString(string(out), "")), " ")
-	if text == "" {
-		return "", errors.New(kind + ": 빈 요약")
-	}
-	if r := []rune(text); len(r) > summaryMaxOut {
-		text = string(r[:summaryMaxOut]) + "…"
-	}
-	return text, nil
+	return strings.TrimSpace(ansiRe.ReplaceAllString(string(out), "")), nil
 }
 
 var ansiRe = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")

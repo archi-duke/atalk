@@ -737,6 +737,11 @@ func (c *Client) Approval(agent, text string, question bool) (r ApprovalResult, 
 }
 
 // Ask 는 atalk ask: 사람에게 판단을 묻는 질문 카드를 올린다 (답은 사람 메시지로 온다).
+// AutoAsk 는 턴 끝 글을 데몬에 넘겨, 사람에게 묻는 글이면 질문 카드를 띄우게 한다 (판정은 데몬이 뒤에서).
+func (c *Client) AutoAsk(id, text string) error {
+	return c.call("POST", "/agents/"+esc(id)+"/auto-ask", map[string]any{"text": text, "turn_end": true}, nil, 0)
+}
+
 func (c *Client) Ask(id, question string, options []string) error {
 	return c.call("POST", "/agents/"+esc(id)+"/ask", map[string]any{"question": question, "options": options}, nil, 0)
 }

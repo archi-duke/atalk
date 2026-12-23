@@ -13,6 +13,10 @@ func TestQuestionOf(t *testing.T) {
 		{"", ""},
 		{"이대로 진행할까요？", "이대로 진행할까요？"},
 		{"여러 줄의\n마지막 문단이\n질문인가요?", "여러 줄의 마지막 문단이 질문인가요?"},
+		// 보고 끝에 붙은 질문: 보고는 빼고 질문만 (#2532)
+		{"맥입니다. E2-3을 마쳤습니다.\n- 머지: PR 99\n- 배포: evald\n남은 E2: E2-4. 이어서 E2-4 설계를 시작할까요? (지시하시면 설계안부터 드리겠습니다)", "이어서 E2-4 설계를 시작할까요? (지시하시면 설계안부터 드리겠습니다)"},
+		{"PR 올렸습니다.\n\n머지할까요? (머지 / 보류)", "머지할까요? (머지 / 보류)"},
+		{"끝났습니다. (PR 3)", ""},
 	} {
 		if got := questionOf(c.in); got != c.want {
 			t.Errorf("%q → %q, want %q", c.in, got, c.want)
@@ -22,7 +26,7 @@ func TestQuestionOf(t *testing.T) {
 	for range 400 {
 		long += "가"
 	}
-	if got := []rune(questionOf(long + "?")); len(got) != askMax+1 || got[0] != '…' {
+	if got := []rune(questionOf(long + "?")); len(got) != 301 || got[0] != '…' {
 		t.Fatalf("긴 질문은 앞을 줄임: %d", len(got))
 	}
 }
