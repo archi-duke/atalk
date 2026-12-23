@@ -599,10 +599,11 @@
           <label class="f"><input type="checkbox" id="sAccept"> 같은 PC 에서 대기 중인 에이전트는 초대하면 바로 입장 (다른 방에 있으면 수락해야 옮김)</label>
         </section>
         <section>
-          <h3>간단히 보기</h3>
+          <h3>간단히 보기 · 질문 카드</h3>
           <label class="f"><input type="checkbox" id="sSum"> 상세 보기를 끈 화면에서, 에이전트끼리 주고받은 긴 메시지를 LLM 으로 요약해 맥락만 보이기</label>
+          <label class="f"><input type="checkbox" id="sAskJ"> 에이전트가 글로 묻는지 LLM 으로 판단해 질문 카드(🙋) 띄우기 — 끄면 글 모양(물음표·"…해 주세요")으로만 판단</label>
           <div class="f"><span>요약 모델</span>Claude Code <input type="text" id="sSumM-claude-code" placeholder="haiku" style="width:110px"> Codex <input type="text" id="sSumM-codex" placeholder="gpt-6-luna" style="width:110px"> opencode <input type="text" id="sSumM-opencode" placeholder="기본 모델" style="width:150px"></div>
-          <p class="note">메시지를 쓴 에이전트와 같은 종류의 CLI 를 그 종류의 저렴한 모델로, 도구 없이 이 PC 에서 부릅니다 (그 CLI 의 구독·사용량을 씀). 이 PC 에 그 CLI 가 없으면 Claude Code → Codex → opencode 순으로 있는 것을 씁니다. 모델을 비워 두면 기본값 (opencode 는 opencode 에 정한 기본 모델, 예: <code>opencode/big-pickle</code>). 한 번 만든 요약은 저장해 다시 씁니다. 끄면 앞부분만 보입니다.</p>
+          <p class="note">메시지를 쓴 에이전트와 같은 종류의 CLI 를 그 종류의 저렴한 모델로, 도구 없이 이 PC 에서 부릅니다 (그 CLI 의 구독·사용량을 씀). 이 PC 에 그 CLI 가 없으면 Claude Code → Codex → opencode 순으로 있는 것을 씁니다. 모델을 비워 두면 기본값 (opencode 는 opencode 에 정한 기본 모델, 예: <code>opencode/big-pickle</code>). 한 번 만든 요약은 저장해 다시 씁니다. 끄면 앞부분만 보입니다. 질문 카드 판정도 같은 CLI·모델을 씁니다 (묻는 말꼴이 있는 글에만, 판정이 안 되면 글 모양으로).</p>
         </section>
         <section>
           <h3>자동 정리</h3>
@@ -2305,6 +2306,7 @@ async function openSettings() {
   $("#sEcho").onchange = () => { $("#sEchoFinal").disabled = !$("#sEcho").checked; }; // 기록을 끄면 하위 옵션도 의미 없음
   $("#sAccept").checked = cfg.auto_accept_invites !== false;
   $("#sSum").checked = cfg.summarize !== false;
+  $("#sAskJ").checked = cfg.ask_judge !== false;
   for (const k of SUM_KINDS) $("#sSumM-" + k).value = (cfg.summary_models || {})[k] || "";
   numField(cfg.away_grace_min, "#sGrace", "#sGraceOff");
   numField(cfg.offline_ttl_hours, "#sTtl", "#sTtlOff");
@@ -2340,7 +2342,7 @@ $("#setForm").onsubmit = async (e) => {
   const next = { ...cfg, user: $("#sUser").value.trim(), machine_name: $("#sMachine").value.trim() || null,
     away_grace_min: numVal("#sGrace", "#sGraceOff"), offline_ttl_hours: numVal("#sTtl", "#sTtlOff"), spawn_ttl_hours: numVal("#sSpawnTtl", "#sSpawnTtlOff"), spawn_keep: $("#sSpawnKeep").checked ? null : false, trash_retention_days: numVal("#sTrashDays", "#sTrashOff"),
     default_max_messages: $("#sLimit").value ? Number($("#sLimit").value) : null, page_size: $("#sPage").value ? Number($("#sPage").value) : null,
-    auto_resume: $("#sResume").checked ? null : false, echo_prompts: $("#sEcho").checked ? null : false, echo_final_only: $("#sEchoFinal").checked ? true : null, auto_accept_invites: $("#sAccept").checked ? null : false, summarize: $("#sSum").checked ? null : false, summary_models: sumModels() };
+    auto_resume: $("#sResume").checked ? null : false, echo_prompts: $("#sEcho").checked ? null : false, echo_final_only: $("#sEchoFinal").checked ? true : null, auto_accept_invites: $("#sAccept").checked ? null : false, summarize: $("#sSum").checked ? null : false, ask_judge: $("#sAskJ").checked ? null : false, summary_models: sumModels() };
   for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
   try {
     await fetch("/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) })

@@ -162,6 +162,9 @@ type Config struct {
 	PageSize *int `json:"page_size,omitempty"`
 	// Summarize 가 false 면 상세 보기를 끈 웹 화면에서 에이전트끼리 주고받은 긴 메시지를 LLM 으로 요약하지 않음 (앞부분만 보임). 없으면 켜짐.
 	Summarize *bool `json:"summarize,omitempty"`
+	// AskJudge 가 false 면 에이전트 글이 사람에게 묻는 것인지 LLM 으로 판단하지 않고 글 모양(물음표·부탁 말투)으로만 질문 카드를 띄움. 없으면 켜짐.
+	// 모델은 요약과 같은 것을 쓴다 (SummaryModels).
+	AskJudge *bool `json:"ask_judge,omitempty"`
 	// SummaryModels 는 요약에 쓸 모델 (에이전트 종류 → 모델 이름). 없으면 종류별 기본 (server.SummaryModels).
 	SummaryModels map[string]string `json:"summary_models,omitempty"`
 	// TrashRetentionDays 는 삭제한 방(trash/)을 보관하는 날 수. 0 이면 자동으로 비우지 않음. 없으면 30.

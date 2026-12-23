@@ -1,10 +1,12 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,6 +147,23 @@ func TestAskIfRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	// 가짜 판정: "여쭙겠습니다"(예고)는 묻는 것이 아님, 그 밖에는 글 모양대로
+	var mu sync.Mutex
+	judged := 0
+	srv.askJ.found = func(string) bool { return true }
+	srv.askJ.run = func(kind, model, text string) (askVerdict, error) {
+		mu.Lock()
+		judged++
+		mu.Unlock()
+		if strings.Contains(text, "판정 실패") {
+			return askVerdict{}, errors.New("x")
+		}
+		if strings.Contains(text, "여쭙겠습니다") {
+			return askVerdict{}, nil
+		}
+		q := core.AutoQuestion(text)
+		return askVerdict{Ask: q != "", Question: q, Options: []string{"예", "아니요"}}, nil
+	}
 	c := srv.Core
 	ra, _ := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: "a"})
 	rb, _ := c.Register(core.RegisterInput{Kind: "claude-code", SessionID: "b"})
@@ -155,28 +174,52 @@ func TestAskIfRequest(t *testing.T) {
 	if _, err := c.Invite(a, "r", b); err != nil {
 		t.Fatal(err)
 	}
+	needs := func(id string) string { v, _ := c.GetAgent(id); return v.NeedsInput }
 	post := func(from string, to []string, body string) {
 		m, err := c.Post(from, "r", core.PostInput{Type: "result", To: to, Body: body})
 		if err != nil {
 			t.Fatal(err)
 		}
-		askIfRequest(c, m)
+		srv.askIfRequest(m)
+		for i := 0; i < 400 && srv.askJ.done.Load() < srv.askJ.sent.Load(); i++ { // 판정은 뒤에서
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
-	needs := func(id string) string { v, _ := c.GetAgent(id); return v.NeedsInput }
 	post(a, []string{a}, "끝났습니다. 반영했습니다.")
-	if needs(a) != "" {
-		t.Fatal("부탁이 없으면 카드 없음")
+	if needs(a) != "" || judged != 0 {
+		t.Fatal("후보가 아니면 판정도 카드도 없음")
 	}
 	post(a, []string{b}, "리뷰해 주세요.")
 	if needs(a) != "" {
 		t.Fatal("다른 에이전트에게 한 부탁은 사람 카드가 아님")
 	}
+	post(a, []string{a}, "PR 올렸습니다. 윈도우 화면 PR이 오면 둘을 함께 보고 머지할지 여쭙겠습니다.")
+	if needs(a) != "" || judged != 1 {
+		t.Fatalf("예고는 카드가 아님 (판정 %d): %q", judged, needs(a))
+	}
 	post(a, []string{a}, "PR 올렸습니다.\n머지·반영은 말씀 주시면 하겠습니다.")
-	if q := needs(a); q != "머지·반영은 말씀 주시면 하겠습니다." {
+	if q := needs(a); q != "머지·반영은 말씀 주시면 하겠습니다. (예 / 아니요)" {
 		t.Fatalf("카드: %q", q)
 	}
 	post(a, []string{a}, "다른 것도 정해 주세요.")
-	if q := needs(a); q != "머지·반영은 말씀 주시면 하겠습니다." {
+	if q := needs(a); !strings.HasPrefix(q, "머지·반영은") {
 		t.Fatalf("이미 카드가 있으면 그대로: %q", q)
+	}
+	// 판정이 실패하면 글 모양으로
+	_ = c.SetNeedInput(a, "")
+	post(a, []string{a}, "판정 실패 시험. 머지할까요?")
+	if q := needs(a); q != "머지할까요?" {
+		t.Fatalf("실패하면 글 모양: %q", q)
+	}
+	// 판정을 끄면 LLM 없이 글 모양으로
+	_ = c.SetNeedInput(a, "")
+	off := false
+	if _, err := c.SetConfig(core.Config{AskJudge: &off}); err != nil {
+		t.Fatal(err)
+	}
+	n := judged
+	post(a, []string{a}, "PR이 오면 여쭙겠습니다. 배포할까요?")
+	if q := needs(a); q != "배포할까요?" || judged != n {
+		t.Fatalf("끄면 글 모양으로 바로: %q (판정 %d→%d)", q, n, judged)
 	}
 }
