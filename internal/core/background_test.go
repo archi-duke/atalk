@@ -9,9 +9,9 @@ func TestBackgroundTasks(t *testing.T) {
 	e := newEnv(t)
 	c := e.core()
 	a, _, _ := setup(t, c)
-	check(t, c.BgStart(a, "b1", "측정 20회"))
-	check(t, c.BgStart(a, "b2", "CI 기다림"))
-	check(t, c.BgStart(a, "b1", "측정 20회 (다시)")) // 같은 번호는 하나로
+	check(t, c.BgStart(a, "b1", "측정 20회", ""))
+	check(t, c.BgStart(a, "b2", "CI 기다림", ""))
+	check(t, c.BgStart(a, "b1", "측정 20회 (다시)", "")) // 같은 번호는 하나로
 	if bg := ok(c.GetAgent(a)).Background; len(bg) != 2 || bg[1].ID != "b1" || bg[1].Text != "측정 20회 (다시)" {
 		t.Fatalf("시작: %+v", bg)
 	}
@@ -23,12 +23,12 @@ func TestBackgroundTasks(t *testing.T) {
 	if bg := ok(c.GetAgent(a)).Background; len(bg) != 0 {
 		t.Fatalf("오래된 작업: %+v", bg)
 	}
-	check(t, c.BgStart(a, "b3", "x"))
+	check(t, c.BgStart(a, "b3", "x", ""))
 	check(t, c.BgDone(a, nil, true))
 	if bg := ok(c.GetAgent(a)).Background; len(bg) != 0 {
 		t.Fatalf("전부 지움: %+v", bg)
 	}
-	nok(t, c.BgStart(a, " ", "x"), "작업 번호")
+	nok(t, c.BgStart(a, " ", "x", ""), "작업 번호")
 }
 
 // 질문 카드는 그 카드에 답장한 말이나 CLI 창에 친 말로만 닫힌다 (웹에서 따로 보낸 "진행 상황 보고해" 로는 닫히지 않음).
@@ -64,7 +64,7 @@ func TestBackgroundSurvivesRestart(t *testing.T) {
 	e := newEnv(t)
 	c := e.core()
 	a, _, _ := setup(t, c)
-	check(t, c.BgStart(a, "b1", "측정"))
+	check(t, c.BgStart(a, "b1", "측정", ""))
 	check(t, c.Close())
 	c2 := e.core()
 	if bg := ok(c2.GetAgent(a)).Background; len(bg) != 1 || bg[0].ID != "b1" {

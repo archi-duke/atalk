@@ -46,6 +46,8 @@ type Input struct {
 	ToolInput json.RawMessage `json:"tool_input"`
 	// PostToolUse: 도구 결과 (백그라운드 작업 번호를 찾는 데 쓴다, background.go)
 	ToolResponse json.RawMessage `json:"tool_response"`
+	// AgentID: 서브에이전트 안에서 부른 훅이면 그 서브에이전트 번호 (본 세션이면 빈 값)
+	AgentID string `json:"agent_id"`
 	// StopFailure: API 오류의 종류 (authentication_failed = 로그인 만료, rate_limit, server_error …)
 	Error string `json:"error"`
 }
@@ -143,8 +145,8 @@ func Run(kind, event string, stdin io.Reader, stdout io.Writer) {
 		}
 	case "tool": // PostToolUse (백그라운드): 지금까지 쓴 응답 문장(흰색 ●)을 실시간으로 기록 + 작업 중 신호 갱신. 도구 줄(녹색 ●)·출력은 남기지 않음
 		if healthy {
-			if bid, text := bgStartOf(in); bid != "" {
-				_ = c.BgStart(id, bid, text) // 백그라운드로 걸어 둔 작업 (턴이 끝나도 "⏳ 백그라운드" 로 보이게)
+			if bid, text, outPath := bgStartOf(in); bid != "" {
+				_ = c.BgStart(id, bid, text, outPath) // 백그라운드로 걸어 둔 작업 (턴이 끝나도 "⏳ 백그라운드" 로 보이게)
 			} else if sid := bgStoppedOf(in); sid != "" {
 				_ = c.BgDone(id, []string{sid}, false) // 직접 끈 작업 (완료 알림이 남지 않음)
 			}

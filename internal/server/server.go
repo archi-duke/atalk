@@ -480,8 +480,9 @@ func (s *Server) routes() http.Handler {
 	h("POST /agents/{id}/background", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
 			Start *struct {
-				ID   string `json:"id"`
-				Text string `json:"text"`
+				ID     string `json:"id"`
+				Text   string `json:"text"`
+				Output string `json:"output"`
 			} `json:"start"`
 			Done []string `json:"done"`
 			All  bool     `json:"all"`
@@ -490,7 +491,7 @@ func (s *Server) routes() http.Handler {
 			return nil, err
 		}
 		if b.Start != nil {
-			return map[string]any{}, c.BgStart(r.PathValue("id"), b.Start.ID, b.Start.Text)
+			return map[string]any{}, c.BgStart(r.PathValue("id"), b.Start.ID, b.Start.Text, b.Start.Output)
 		}
 		return map[string]any{}, c.BgDone(r.PathValue("id"), b.Done, b.All)
 	})

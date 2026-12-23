@@ -40,13 +40,16 @@ type BgTask struct {
 	ID    string `json:"id"`
 	Text  string `json:"text"`
 	Since string `json:"since"`
+	// Output: 작업 출력 파일 (Claude Code 의 backgroundOutputPath). 완료 알림 없이 강제로 끝난 작업([killed])을 훅이 알아보는 데 쓴다.
+	Output string `json:"output,omitempty"`
 }
 
 // bgMaxAge: 끝났다는 알림을 놓친 작업이 화면에 계속 남지 않게 하는 상한.
 const bgMaxAge = 24 * time.Hour
 
 // BgStart 는 백그라운드 작업이 시작됐음을 기록한다 (훅: 도구 결과에 백그라운드 작업 번호가 있을 때).
-func (c *Atalk) BgStart(agent, id, text string) error {
+// output 은 작업 출력 파일 경로 (없으면 빈 값).
+func (c *Atalk) BgStart(agent, id, text, output string) error {
 	return c.guard(func() error {
 		if _, err := c.requireAgent(agent); err != nil {
 			return err
@@ -63,7 +66,7 @@ func (c *Atalk) BgStart(agent, id, text string) error {
 			c.bg = map[string][]BgTask{}
 		}
 		list := slices.DeleteFunc(slices.Clone(c.bg[agent]), func(t BgTask) bool { return t.ID == id })
-		c.bg[agent] = append(list, BgTask{ID: id, Text: text, Since: c.now().UTC().Format(time.RFC3339)})
+		c.bg[agent] = append(list, BgTask{ID: id, Text: text, Since: c.now().UTC().Format(time.RFC3339), Output: strings.TrimSpace(output)})
 		c.saveBg()
 		c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "background"}})
 		return nil
