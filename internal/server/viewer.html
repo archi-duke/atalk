@@ -133,6 +133,10 @@
   body.focus-mode [data-agent] { outline:1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset:2px; border-radius:6px; }
   body.focus-mode [data-agent]:hover { outline:2px solid var(--accent); }
   body.focus-mode .row[data-agent] { outline-offset:-2px; } /* 목록 폭을 꽉 채우는 행: 바깥에 그리면 목록 좌우 경계에 3~4px 잘림 */
+  #restoreBar { margin:6px 10px; padding:8px 10px; border:1px solid #e0a526; border-radius:10px; background:color-mix(in srgb, #e0a526 12%, transparent); font-size:12px; }
+  #restoreBar .rb-btns { margin-top:6px; display:flex; gap:6px; }
+  #restoreBar button { border:1px solid var(--line); background:var(--panel); color:var(--fg); border-radius:8px; padding:2px 10px; font-size:12px; cursor:pointer; }
+  #restoreBar button.ok { background:#e0a526; border-color:#e0a526; color:#fff; font-weight:600; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--fg); color:var(--bg); padding:8px 14px; border-radius:8px; font-size:13px; z-index:1000; max-width:90vw; box-shadow:0 4px 16px rgba(0,0,0,.2); }
   .prune { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 16px 8px; font-size:11.5px; color:var(--muted); }
   .prune button { border:1px solid var(--line); background:var(--panel); color:var(--fail); border-radius:8px; padding:2px 8px; font-size:11px; cursor:pointer; }
@@ -448,6 +452,7 @@
 <div class="app" id="app">
   <aside>
     <div class="side-head"><h1>ATalk</h1><span id="root"></span><button class="new" id="newBtn" title="새 대화방 만들기">+ 새 대화방</button><button class="icon" id="usersBtn" title="웹 사용자" aria-label="웹 사용자">👤</button><button class="icon" id="setBtn" title="설정" aria-label="설정"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+    <div id="restoreBar" hidden></div>
     <form class="newroom" id="newRoom" hidden>
       <label>제목<input id="nrTitle" maxlength="100" placeholder="예: API 리팩터링" required></label>
       <label>방 ID<input id="nrId" maxlength="64" placeholder="자동 (문자·숫자·-·_)"></label>
@@ -2575,6 +2580,22 @@ if (DATA) {
       if (again) refresh();
     }, 150);
   };
+  // 재부팅 복구: 재부팅 전에 떠 있던 세션 창을 다시 열지 묻는다 (restore.go, 설정 restore=ask)
+  async function loadRestore() {
+    const bar = document.getElementById("restoreBar");
+    const st = await fetch("/restore").then((r) => r.json()).catch(() => null);
+    const p = st?.pending || [];
+    if (!p.length) { bar.hidden = true; return; }
+    bar.hidden = false;
+    bar.innerHTML = "<b>재부팅 전에 떠 있던 세션 " + p.length + "개</b> — 다시 열면 그때 있던 방으로 돌아갑니다<div>" + p.map((e) => esc(e.name || e.agent)).join(", ") + '</div><div class="rb-btns"><button class="ok" id="rbRun">다시 열기</button><button id="rbNo">열지 않기</button></div>';
+    const act = async (action) => {
+      bar.hidden = true;
+      const r = await fetch("/restore", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }).then((x) => x.json()).catch(() => null);
+      toast(!r || r.ok === false ? "데몬에 연결할 수 없습니다" : action === "run" ? "세션 창을 다시 여는 중" : "다시 열지 않습니다");
+    };
+    document.getElementById("rbRun").onclick = () => act("run");
+    document.getElementById("rbNo").onclick = () => act("dismiss");
+  }
   const es = new EventSource("/events");
   ["message", "invite", "request", "membership", "log", "agent", "room", "config"].forEach((e) => es.addEventListener(e, refresh));
   es.addEventListener("config", () => loadAlias());
@@ -2582,6 +2603,8 @@ if (DATA) {
   es.addEventListener("message", (e) => { try { onNewMessage(JSON.parse(e.data)); } catch {} });
   const cfgReady = loadAlias(); // 보기 단위(PAGE)를 알고 나서 방을 연다
   loadSide();
+  loadRestore();
+  setInterval(loadRestore, 30000);
   if (location.hash.length > 1) cfgReady.finally(() => openRoom(decodeURIComponent(location.hash.slice(1)))); // http://127.0.0.1:7420/#방이름
 }
 </script>

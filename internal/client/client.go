@@ -689,6 +689,15 @@ func (c *Client) SetHeadless(id string, on bool) (out map[string]any, err error)
 	return
 }
 
+// Restore 는 재부팅 복구 상태 (action "" = 보기, run = 다시 열기, dismiss = 열지 않기).
+func (c *Client) Restore(action string) (map[string]any, error) {
+	var out map[string]any
+	if action == "" {
+		return out, c.call("GET", "/restore", nil, &out, 0)
+	}
+	return out, c.call("POST", "/restore", map[string]any{"action": action}, &out, 0)
+}
+
 func (c *Client) Wake(id string) (launched bool, err error) {
 	var out struct {
 		Launched bool `json:"launched"`

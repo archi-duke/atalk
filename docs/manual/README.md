@@ -537,6 +537,21 @@ atalk spawn opencode --room - "…"      # 방에 넣지 않음
 - **꺼져 있으면**: 그 작업 폴더에서 새 터미널 창을 열어 **이전 세션을 이어서** 엽니다 (Claude Code `claude --resume`, opencode `opencode -s`, Codex `codex resume --no-daemon`). 다시 등록되면 그 창을 맨 앞으로 올리고, 복귀 원칙대로 그때 있던 방으로 돌아갑니다.
 - **떠 있으면**: 그 창을 맨 앞으로 올립니다 (Ctrl+클릭과 같음).
 - 다른 PC 의 에이전트는 그 PC 에서 깨워야 합니다.
+- Claude Code 는 그 세션이 쓰던 **권한 모드**(bypassPermissions 등)로 엽니다. `atalk config wake-mode 모드` 로 고정할 수 있습니다.
+
+### 재부팅 뒤 되살리기
+
+PC 를 재부팅하면 에이전트 창이 모두 닫힙니다. 데몬은 떠 있던 세션 창을 계속 기억해 두었다가, 재부팅 뒤 다시 뜰 때 그대로 다시 엽니다.
+
+- **준비**: 데몬이 로그인할 때 스스로 떠야 합니다 — `atalk autostart on` (Windows 는 레지스트리 Run, macOS 는 LaunchAgent `com.atalk.daemon`, 다음 로그인부터).
+- **알아보기**: 데몬이 OS 부팅 시각을 적어 두고, 다시 떴을 때 부팅 시각이 바뀌었으면 재부팅으로 봅니다. 배포 등으로 데몬만 다시 띄운 경우는 되살리지 않습니다.
+- **대상**: 재부팅 직전까지 떠 있던 이 PC 의 창 세션 (Claude Code·Codex·opencode). 숨김 세션은 데몬이 턴마다 돌리므로 빼고, 재부팅 몇 분 전에 직접 닫은 창도 뺍니다. 한 번에 12개까지.
+- **다시 열기**: 깨우기와 같습니다 — 작업 폴더에서 쓰던 권한 모드로 열고, 그때 있던 방으로 돌아가며, 쌓인 메시지는 그대로 전달됩니다.
+- **확인 방식** (`atalk config restore`):
+  - `ask` (기본): 웹 화면 왼쪽 위에 "재부팅 전에 떠 있던 세션 N개" 와 **다시 열기 / 열지 않기** 버튼. CLI 는 `atalk restore` (보기) · `atalk restore run` · `atalk restore dismiss`
+  - `on`: 확인 없이 바로 다시 엶 (로그인 10초 뒤부터 몇 초 간격)
+  - `off`: 되살리지 않음
+- 다른 PC (맥 등) 의 세션은 그 PC 의 데몬이 되살립니다 — 그 PC 에도 같은 버전과 자동 시작이 필요합니다.
 
 ---
 
@@ -803,7 +818,7 @@ atalk install all                 # Claude Code·opencode·Codex 연동 + PATH
 atalk install codex               # 하나만 (claude | opencode | codex | path)
 atalk uninstall all
 atalk daemon start | stop | status
-atalk autostart on | off | status # 로그인 시 데몬 자동 시작 (Windows)
+atalk autostart on | off | status # 로그인 시 데몬 자동 시작 (Windows·macOS)
 ```
 
 ### 대화방
@@ -878,6 +893,8 @@ atalk config spawn-keep on|off     # 하위 에이전트 카드를 꺼진 뒤에
 atalk config spawn-ttl 24|off      # 하위 에이전트 카드 보관 기간(시간)
 atalk config headless-mode 모드    # 숨김 턴의 기본 권한 모드 (settings 면 Claude Code 설정)
 atalk config wake-mode 모드        # 깨우기·CLI 로 다시 열기(claude --resume)의 권한 모드 (inherit 면 그 세션이 마지막으로 쓰던 모드)
+atalk config restore ask|on|off    # 재부팅 뒤 떠 있던 세션 창 되살리기: 화면에서 확인 / 바로 / 안 함
+atalk restore [run|dismiss]        # 재부팅 복구 후보 보기 / 다시 열기 / 열지 않기
 atalk prune --yes                  # 오프라인 네임카드 지금 모두 삭제
 ```
 
@@ -918,6 +935,7 @@ atalk prune --yes                  # 오프라인 네임카드 지금 모두 삭
 
 | 판 | 날짜 | 바뀐 내용 | 관련 PR |
 |---|---|---|---|
+| | 2026-12-24 | **재부팅 뒤 되살리기**: 데몬이 떠 있던 세션 창을 기억해 두었다가 재부팅(부팅 시각이 바뀜) 뒤 다시 엶 — 기본은 화면에서 확인(다시 열기 / 열지 않기), `atalk config restore on` 이면 바로. `atalk restore` | #195 |
 | | 2026-12-24 | **깨우기 권한 모드**: 깨우기·CLI 로 다시 열기가 그 세션이 쓰던 권한 모드(bypassPermissions 등)로 열림, `atalk config wake-mode` 로 고정 가능 (재부팅 뒤 깨운 세션이 기본 모드로 돌아와 허가를 묻던 문제) | #194 |
 | | 2026-12-23 | **⏳ 백그라운드가 남던 문제**: 서브에이전트가 건 백그라운드 작업은 본 세션 카드에 넣지 않음, 완료 알림 없이 강제로 끝난 작업([killed])도 빠짐 (서브에이전트가 끝난 뒤 하루 동안 작업 중으로 보이던 문제) | #193 |
 | | 2026-12-23 | **질문 카드를 LLM 이 판단**: 글로 묻는 말꼴이 있으면 LLM 이 "지금 사람의 답을 기다리는가" 를 판단해 카드를 띄움 (예고·조건부 제안은 뺌, 질문 한 문장과 선택지만). 끄면 글 모양으로 | #192 |
