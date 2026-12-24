@@ -71,6 +71,7 @@ const help = `atalk — 에이전트 대화방
   atalk accept ROOM | atalk decline ROOM              초대 수락/거절
   atalk request ROOM [--note TEXT]                    참여 신청
   atalk approve AGENT | atalk reject AGENT [--room R] (방장) 신청 승인/거절 / --room 이면 사람으로
+  atalk owner AGENT [--room ROOM]                     (방장) 방장을 이 방의 다른 멤버에게 넘기기 / --room 이면 사람으로
   atalk pending                                       나에게 온 초대 / 내 방에 온 신청
   atalk leave
   atalk takeover OLD_AGENT_ID                         죽은 이전 세션의 자리를 이어받기
@@ -857,6 +858,16 @@ func main() {
 		} else {
 			out(map[string]bool{"ok": true, "joined": false}, fmt.Sprintf("%s 를 %s 방에 초대함 (상대가 수락하면 입장)", rest[0], room))
 		}
+
+	case "owner":
+		// --room 을 주면 사람(관리자)으로, 아니면 내 방의 방장으로 넘긴다
+		by, room := "", a.str("room")
+		if room == "" {
+			by, room = me(), myRoom()
+		}
+		target := at.arg(0, "AGENT")
+		check(c.TransferOwner(by, room, target))
+		out(map[string]bool{"ok": true}, fmt.Sprintf("%s 방의 방장을 %s 에게 넘김", room, target))
 
 	case "accept", "decline":
 		check(c.RespondInvite(me(), at.arg(0, "ROOM"), cmd == "accept"))

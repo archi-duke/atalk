@@ -660,6 +660,15 @@ func (s *Server) routes() http.Handler {
 		// 다른 방에 있는 이 PC 에이전트는 방별 세션을 새로 띄워 들인다 (clone.go)
 		return s.inviteOrClone(b.Agent, r.PathValue("r"), b.Target)
 	})
+	// 방장 넘기기: agent 가 비면 이 PC 화면·터미널의 사람, 아니면 지금 방장
+	h("POST /rooms/{r}/owner", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct{ Agent, Target string }
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		room, err := c.TransferOwner(b.Agent, r.PathValue("r"), b.Target)
+		return map[string]any{"room": room}, err
+	})
 	// 다시 불러오기: 방에서 나간 에이전트를 그 방으로 (대화의 "OO 퇴장" 알림을 눌러서, recall.go)
 	h("POST /rooms/{r}/recall", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct{ Agent, Name string }

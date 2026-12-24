@@ -2148,3 +2148,44 @@ func TestIdleIfQuiet(t *testing.T) {
 		t.Fatal("이미 대기면 바꾸지 않음")
 	}
 }
+
+func TestTransferOwner(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	noAutoAccept(c)
+	a, b, d := setup(t, c)
+	ok(c.CreateRoom(a, "r1", "", 0))
+	ok(c.Invite(a, "r1", b))
+	ok(c.RespondInvite(b, "r1", true))
+
+	_, err := c.TransferOwner(b, "r1", b)
+	nok(t, err, "방장만") // 방장이 아닌 에이전트는 못 넘김
+	_, err = c.TransferOwner(a, "r1", d)
+	nok(t, err, "멤버가 아님") // 방에 없는 에이전트에게는 못 넘김
+	_, err = c.TransferOwner(a, "r1", a)
+	nok(t, err, "이미 방장")
+
+	ok(c.TransferOwner(a, "r1", b))
+	if *ok(c.GetRoom("r1")).Owner != b {
+		t.Fatal("owner not transferred")
+	}
+	if r := roleOf(t, c, "r1", a); r != RoleMember {
+		t.Fatal("old owner role", r)
+	}
+	// 사람(이 PC)은 방장이 아니어도 넘길 수 있다
+	ok(c.TransferOwner("", "r1", a))
+	if *ok(c.GetRoom("r1")).Owner != a || roleOf(t, c, "r1", b) != RoleMember {
+		t.Fatal("human transfer failed")
+	}
+}
+
+func roleOf(t *testing.T, c *Atalk, room, agent string) string {
+	t.Helper()
+	for _, m := range ok(c.GetRoom(room)).Members {
+		if m.Agent == agent {
+			return m.Role
+		}
+	}
+	t.Fatalf("%s not in %s", agent, room)
+	return ""
+}

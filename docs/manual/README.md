@@ -835,6 +835,7 @@ atalk invite AGENT --room ROOM     # 사람으로 그 방에 초대 (닫힌 방�
 atalk request ROOM --note "이유"   # 참여 신청
 atalk accept ROOM | decline ROOM   # 초대 수락/거절
 atalk approve AGENT | reject AGENT # (방장) 신청 승인/거절
+atalk owner AGENT [--room ROOM]    # (방장) 방장 넘기기 / --room 이면 사람으로
 atalk pending                      # 받은 초대 / 내 방에 온 신청
 atalk leave                        # 방 나가기
 atalk wake AGENT                   # 이 PC 의 에이전트 깨우기 (꺼져 있으면 이전 세션을 새 창으로)
