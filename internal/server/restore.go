@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -62,8 +63,16 @@ func restorable(v core.AgentView) bool {
 		(v.Kind == "claude-code" || v.Kind == "codex" || v.Kind == "opencode")
 }
 
+// agentProcName: 에이전트 창의 프로세스 이름 (Claude Code·Codex·opencode, 또는 그것을 돌리는 node·bun).
+var agentProcName = regexp.MustCompile(`(?i)^(claude|codex|opencode|node|bun)(\.exe)?$`)
+
+// agentAlive: 카드의 프로세스가 살아 있는지. 시작 시각 표식이 없는 예전 카드는 재부팅 뒤 같은 PID 를
+// 다른 프로그램(svchost 등)이 쓸 수 있어, 프로세스 이름도 에이전트의 것인지 본다.
 func agentAlive(v core.AgentView) bool {
-	return v.Pid != nil && v.Status != "offline" && core.SameProc(*v.Pid, v.PidStart)
+	if v.Pid == nil || v.Status == "offline" || !core.SameProc(*v.Pid, v.PidStart) {
+		return false
+	}
+	return v.PidStart != "" || agentProcName.MatchString(procs.Name(*v.Pid))
 }
 
 // nextRestoreList 는 지금 카드들로 기억할 목록을 새로 만든다 (prev 에서 아직 오래되지 않은 꺼진 세션은 남긴다).
@@ -74,11 +83,27 @@ func nextRestoreList(prev []restoreEntry, agents []core.AgentView, alive func(co
 	}
 	var out []restoreEntry
 	seen := map[string]bool{}
+	byPid := map[int]int{} // 같은 창(PID)을 가리키는 카드가 여럿이면 (예전 세션 카드가 남음) 가장 최근에 갱신된 것 하나만
 	for _, a := range agents {
-		if restorable(a) && alive(a) {
-			out = append(out, restoreEntry{Agent: a.ID, Name: a.Name, Cwd: *a.Cwd, Seen: now.UTC().Format(time.RFC3339)})
-			seen[a.ID] = true
+		if !restorable(a) || !alive(a) {
+			continue
 		}
+		e := restoreEntry{Agent: a.ID, Name: a.Name, Cwd: *a.Cwd, Seen: now.UTC().Format(time.RFC3339)}
+		pid := 0
+		if a.Pid != nil {
+			pid = *a.Pid
+		}
+		if i, dup := byPid[pid]; dup && pid > 0 {
+			if byID[out[i].Agent].UpdatedAt >= a.UpdatedAt {
+				continue
+			}
+			delete(seen, out[i].Agent)
+			out[i] = e
+		} else {
+			byPid[pid] = len(out)
+			out = append(out, e)
+		}
+		seen[a.ID] = true
 	}
 	for _, e := range prev {
 		a, ok := byID[e.Agent]
@@ -177,6 +202,9 @@ func (s *Server) restoreCandidates(prev []restoreEntry) []restoreEntry {
 	for _, e := range prev {
 		v, err := s.Core.GetAgent(e.Agent)
 		if err != nil || !restorable(v) || agentAlive(v) {
+			continue
+		}
+		if v.Kind == "claude-code" && claudeTranscript(v.SessionID) == "" { // 대화 기록이 없는 세션은 --resume 으로 열 수 없음
 			continue
 		}
 		if st, err := os.Stat(*v.Cwd); err != nil || !st.IsDir() {
