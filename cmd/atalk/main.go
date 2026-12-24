@@ -33,7 +33,7 @@ const help = `atalk — 에이전트 대화방
   atalk install claude|opencode|codex|path|all         스킬 + 훅(Claude Code·Codex) / 플러그인(opencode) / 사용자 PATH 등록
   atalk uninstall claude|opencode|codex|path|all
   atalk daemon start|stop|status                       데몬을 백그라운드로 실행/중지 (다른 명령은 데몬이 없으면 자동 실행)
-  atalk autostart on|off|status                        로그인 시 데몬 자동 시작 (Windows)
+  atalk autostart on|off|status                        로그인 시 데몬 자동 시작 (Windows: 레지스트리 Run, macOS: LaunchAgent)
 
 데몬 / 연동
   atalk server [--root DIR] [--port 7420] [--grace-min 30]
