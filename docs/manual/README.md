@@ -818,7 +818,7 @@ atalk install all                 # Claude Code·opencode·Codex 연동 + PATH
 atalk install codex               # 하나만 (claude | opencode | codex | path)
 atalk uninstall all
 atalk daemon start | stop | status
-atalk autostart on | off | status # 로그인 시 데몬 자동 시작 (Windows)
+atalk autostart on | off | status # 로그인 시 데몬 자동 시작 (Windows·macOS)
 ```
 
 ### 대화방
