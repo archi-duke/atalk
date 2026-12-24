@@ -438,6 +438,7 @@ func (s *Server) openCLI(id, prompt string) error {
 		return err
 	}
 	argv, _ := procs.ResumeCommand(v.Kind, v.SessionID)
+	argv = s.withWakeMode(v, argv)
 	if prompt != "" {
 		switch v.Kind {
 		case "claude-code":

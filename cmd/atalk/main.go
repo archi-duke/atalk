@@ -643,6 +643,12 @@ func main() {
 					v = ""
 				}
 				cfg.HeadlessPermissionMode = v
+			case "wake-mode": // 깨우기·다시 열기(claude --resume)의 권한 모드
+				v := at.arg(1, "default | acceptEdits | bypassPermissions | plan | inherit")
+				if v == "inherit" {
+					v = ""
+				}
+				cfg.WakePermissionMode = v
 			case "spawn-keep": // 에이전트가 띄운 세션 카드를 꺼진 뒤에도 보관 (on) / 꺼지는 대로 지움 (off)
 				if at.arg(1, "on | off") == "off" {
 					cfg.SpawnKeep = new(bool)

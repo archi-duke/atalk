@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -60,6 +61,7 @@ func (s *Server) wake(id string) (any, error) {
 	if err != nil {
 		return nil, &core.Error{Status: 409, Code: "wake_unsupported", Message: err.Error()}
 	}
+	argv = s.withWakeMode(v, argv)
 	before := 0
 	if v.Pid != nil {
 		before = *v.Pid
@@ -79,4 +81,30 @@ func (s *Server) wake(id string) (any, error) {
 		}
 	}()
 	return map[string]any{"launched": true, "command": strings.Join(argv, " ")}, nil
+}
+
+// withWakeMode 는 Claude Code 를 다시 여는 명령에 권한 모드를 붙인다: 설정(wake_permission_mode)이 있으면 그것,
+// 없으면 그 세션이 마지막으로 쓰던 모드 (bypassPermissions 로 일하던 세션이 기본 모드로 돌아와 허가를 묻고 멈추지 않게).
+func (s *Server) withWakeMode(v core.AgentView, argv []string) []string {
+	if v.Kind != "claude-code" {
+		return argv
+	}
+	var m string
+	if s.Core != nil {
+		if cfg, err := s.Core.GetConfig(); err == nil {
+			m = cfg.WakePermissionMode
+		}
+	}
+	if m == "" {
+		m = lastPermissionMode(v.SessionID)
+	}
+	return addPermissionMode(argv, m)
+}
+
+// addPermissionMode: claude 명령 바로 뒤에 --permission-mode 를 넣는다 (기본 모드면 붙이지 않음).
+func addPermissionMode(argv []string, mode string) []string {
+	if mode == "" || mode == "default" || len(argv) == 0 || !slices.Contains(core.HeadlessModes, mode) {
+		return argv
+	}
+	return append([]string{argv[0], "--permission-mode", mode}, argv[1:]...)
 }
