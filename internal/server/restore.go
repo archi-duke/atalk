@@ -75,6 +75,12 @@ func agentAlive(v core.AgentView) bool {
 	return v.PidStart != "" || agentProcName.MatchString(procs.Name(*v.Pid))
 }
 
+// liveSession: 기억할 만한 살아 있는 세션. Claude 는 대화 기록이 있어야 --resume 으로 다시 열 수 있다 —
+// 같은 창(PID)을 가리키는 예전 세션 카드(기록 없음)가 진짜 세션 대신 남지 않게, 같은 PID 를 고르기 전에 걸러 낸다.
+func liveSession(v core.AgentView) bool {
+	return agentAlive(v) && (v.Kind != "claude-code" || claudeTranscript(v.SessionID) != "")
+}
+
 // nextRestoreList 는 지금 카드들로 기억할 목록을 새로 만든다 (prev 에서 아직 오래되지 않은 꺼진 세션은 남긴다).
 func nextRestoreList(prev []restoreEntry, agents []core.AgentView, alive func(core.AgentView) bool, now time.Time) []restoreEntry {
 	byID := map[string]core.AgentView{}
@@ -148,7 +154,7 @@ func (s *Server) watchRestore(stop <-chan struct{}) {
 		if err != nil {
 			return
 		}
-		next := nextRestoreList(list, agents, agentAlive, time.Now())
+		next := nextRestoreList(list, agents, liveSession, time.Now())
 		nf := restoreFile{Boot: boot.UTC().Format(time.RFC3339), Sessions: next}
 		if nf.Boot == f.Boot && slices.Equal(next, list) {
 			return
