@@ -185,6 +185,8 @@ type Config struct {
 	// WakePermissionMode 는 깨우기·CLI 로 다시 열기(claude --resume)에 붙이는 권한 모드 (--permission-mode).
 	// "" 이면 그 세션이 마지막으로 쓰던 모드를 이어받는다 (대화 기록의 permission-mode). acceptEdits | bypassPermissions | plan | default
 	WakePermissionMode string `json:"wake_permission_mode,omitempty"`
+	// Restore 는 재부팅 뒤 그 전에 떠 있던 세션 창을 다시 여는 방식 (restore.go). "" 또는 ask = 화면에서 확인받고, on = 바로, off = 안 함
+	Restore string `json:"restore,omitempty"`
 }
 
 var LogStates = []string{"received", "working", "done", "skipped", "failed"}

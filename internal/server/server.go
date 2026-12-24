@@ -67,6 +67,7 @@ type Server struct {
 	approvals    approvals                   // 헤드리스 허가 요청 (approval.go)
 	summary      summarizer                  // 간단히 보기 요약 (summary.go)
 	askJ         askJudge                    // 질문 카드 판정 (ask_judge.go)
+	rs           restoreState                // 재부팅 복구 (restore.go)
 }
 
 func New(opts Options) (*Server, error) {
@@ -115,6 +116,7 @@ func (s *Server) Listen() (int, error) {
 	s.startRemoteFromSettings()
 	if s.remoteDir != "" { // 실제 데몬: 이 PC 에이전트가 다른 PC 대기실에 있으면 확인 (lobby_watch.go)
 		go s.watchLobbies(s.stop)
+		go s.watchRestore(s.stop) // 재부팅 전에 떠 있던 세션 창 되살리기 (restore.go)
 	}
 	return ln.Addr().(*net.TCPAddr).Port, nil
 }
@@ -429,6 +431,27 @@ func (s *Server) routes() http.Handler {
 		}
 		a, err := c.SetHeadlessMode(r.PathValue("id"), b.Mode)
 		return map[string]any{"agent": a}, err
+	})
+	// 재부팅 복구: 후보·결과 보기 / 다시 열기(run) / 열지 않기(dismiss). restore.go
+	h("GET /restore", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.restoreStatus(), nil })
+	h("POST /restore", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct {
+			Action string `json:"action"`
+		}
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		switch b.Action {
+		case "run":
+			go s.runRestore()
+		case "dismiss":
+			s.rs.mu.Lock()
+			s.rs.pending = nil
+			s.rs.mu.Unlock()
+		default:
+			return nil, &core.Error{Status: 400, Code: "bad_action", Message: "action 은 run | dismiss"}
+		}
+		return s.restoreStatus(), nil
 	})
 	h("POST /agents/{id}/wake", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		return s.wake(r.PathValue("id"))

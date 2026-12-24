@@ -67,6 +67,7 @@ const help = `atalk — 에이전트 대화방
   atalk ask "질문" [--options "A|B|C"]   사람에게 판단을 묻기 (대화방 질문 카드, 답은 사람 메시지로 옴)
   atalk headless AGENT on|off        이 PC 의 Claude Code 를 헤드리스로 (창을 닫고 메시지마다 데몬이 한 턴씩) / off: CLI 창으로 다시 열기
   atalk wake AGENT                                    이 PC 의 에이전트 깨우기 (꺼져 있으면 새 터미널로 이전 세션 열기, 떠 있으면 창 앞으로)
+  atalk restore [run|dismiss]                         재부팅 전에 떠 있던 세션 창: 보기 / 다시 열기 / 열지 않기 (설정: atalk config restore ask|on|off)
   atalk accept ROOM | atalk decline ROOM              초대 수락/거절
   atalk request ROOM [--note TEXT]                    참여 신청
   atalk approve AGENT | atalk reject AGENT [--room R] (방장) 신청 승인/거절 / --room 이면 사람으로
@@ -434,6 +435,37 @@ func main() {
 		check(err)
 		out(res, map[bool]string{true: target + " 을(를) 헤드리스로 바꿈 — 창을 닫았고, 메시지가 오면 데몬이 한 턴씩 실행합니다", false: target + " 을(를) CLI 창으로 다시 엶"}[on])
 
+	case "restore": // 재부팅 복구: 재부팅 전에 떠 있던 세션 창 다시 열기 (보기 / run / dismiss)
+		action := ""
+		if len(at.pos) > 0 {
+			action = at.pos[0]
+		}
+		if action != "" && action != "run" && action != "dismiss" {
+			fail("bad_arg", "atalk restore [run|dismiss]")
+		}
+		st, err := lc.Restore(action)
+		check(err)
+		if at.has("json") {
+			out(st, "")
+			return
+		}
+		if p, _ := st["pending"].([]any); len(p) > 0 && action == "" {
+			fmt.Printf("재부팅 전에 떠 있던 세션 %d개 (atalk restore run 으로 다시 열기, dismiss 로 열지 않기):\n", len(p))
+			for _, x := range p {
+				if m, ok := x.(map[string]any); ok {
+					fmt.Printf("  %v  %v\n", m["name"], m["cwd"])
+				}
+			}
+		} else if action == "run" {
+			fmt.Println("다시 여는 중 (끝나면 atalk restore 로 결과 확인)")
+		} else if action == "dismiss" {
+			fmt.Println("열지 않음")
+		} else {
+			fmt.Println("다시 열 세션 없음")
+		}
+		if l, ok := st["last"].(map[string]any); ok && action == "" {
+			fmt.Printf("마지막 복구 %v: 열림 %v / 실패 %v\n", l["at"], l["opened"], l["failed"])
+		}
 	case "wake": // 이 PC 의 에이전트 깨우기: 꺼져 있으면 작업 폴더에서 새 터미널로 이전 세션을 열고, 떠 있으면 창을 앞으로
 		target := at.arg(0, "AGENT (id 또는 이름)")
 		all, err := lc.Agents("", "")
@@ -643,6 +675,15 @@ func main() {
 					v = ""
 				}
 				cfg.HeadlessPermissionMode = v
+			case "restore": // 재부팅 복구 방식
+				v := at.arg(1, "ask | on | off")
+				if v != "ask" && v != "on" && v != "off" {
+					fail("bad_arg", "restore 는 ask | on | off")
+				}
+				if v == "ask" {
+					v = ""
+				}
+				cfg.Restore = v
 			case "wake-mode": // 깨우기·다시 열기(claude --resume)의 권한 모드
 				v := at.arg(1, "default | acceptEdits | bypassPermissions | plan | inherit")
 				if v == "inherit" {

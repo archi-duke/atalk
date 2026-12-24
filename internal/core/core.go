@@ -3133,6 +3133,11 @@ func (c *Atalk) SetConfig(in Config) (cfg Config, err error) {
 		default:
 			return bad("invalid_mode", "wake_permission_mode 는 default | acceptEdits | bypassPermissions | plan (비우면 세션이 쓰던 모드)")
 		}
+		switch in.Restore {
+		case "", "ask", "on", "off":
+		default:
+			return bad("invalid_restore", "restore 는 ask | on | off")
+		}
 		in.MachineName = strings.TrimSpace(in.MachineName)
 		if len([]rune(in.MachineName)) > 40 || strings.ContainsAny(in.MachineName, "\r\n") {
 			return bad("invalid_machine_name", "PC 이름은 한 줄, 40자 이하")
