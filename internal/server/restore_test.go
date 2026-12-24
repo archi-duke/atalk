@@ -65,3 +65,19 @@ func TestAgentProcName(t *testing.T) {
 		}
 	}
 }
+
+func TestNextRestoreListSamePid(t *testing.T) {
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	cwd := t.TempDir()
+	pid := 4242
+	card := func(id, updated string) core.AgentView {
+		v := core.AgentView{}
+		v.ID, v.Name, v.Kind, v.SessionID, v.Local, v.Cwd, v.Pid, v.UpdatedAt = id, id, "claude-code", "s-"+id, true, &cwd, &pid, updated
+		return v
+	}
+	agents := []core.AgentView{card("old", "2026-12-20T00:00:00Z"), card("new", "2026-12-24T08:00:00Z")}
+	got := nextRestoreList(nil, agents, func(core.AgentView) bool { return true }, now)
+	if len(got) != 1 || got[0].Agent != "new" {
+		t.Fatalf("%v", got)
+	}
+}

@@ -83,11 +83,27 @@ func nextRestoreList(prev []restoreEntry, agents []core.AgentView, alive func(co
 	}
 	var out []restoreEntry
 	seen := map[string]bool{}
+	byPid := map[int]int{} // 같은 창(PID)을 가리키는 카드가 여럿이면 (예전 세션 카드가 남음) 가장 최근에 갱신된 것 하나만
 	for _, a := range agents {
-		if restorable(a) && alive(a) {
-			out = append(out, restoreEntry{Agent: a.ID, Name: a.Name, Cwd: *a.Cwd, Seen: now.UTC().Format(time.RFC3339)})
-			seen[a.ID] = true
+		if !restorable(a) || !alive(a) {
+			continue
 		}
+		e := restoreEntry{Agent: a.ID, Name: a.Name, Cwd: *a.Cwd, Seen: now.UTC().Format(time.RFC3339)}
+		pid := 0
+		if a.Pid != nil {
+			pid = *a.Pid
+		}
+		if i, dup := byPid[pid]; dup && pid > 0 {
+			if byID[out[i].Agent].UpdatedAt >= a.UpdatedAt {
+				continue
+			}
+			delete(seen, out[i].Agent)
+			out[i] = e
+		} else {
+			byPid[pid] = len(out)
+			out = append(out, e)
+		}
+		seen[a.ID] = true
 	}
 	for _, e := range prev {
 		a, ok := byID[e.Agent]
@@ -186,6 +202,9 @@ func (s *Server) restoreCandidates(prev []restoreEntry) []restoreEntry {
 	for _, e := range prev {
 		v, err := s.Core.GetAgent(e.Agent)
 		if err != nil || !restorable(v) || agentAlive(v) {
+			continue
+		}
+		if v.Kind == "claude-code" && claudeTranscript(v.SessionID) == "" { // 대화 기록이 없는 세션은 --resume 으로 열 수 없음
 			continue
 		}
 		if st, err := os.Stat(*v.Cwd); err != nil || !st.IsDir() {

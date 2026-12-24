@@ -214,9 +214,14 @@ func refreshLocalPid(c *client.Client, kind string, in Input) {
 	id := core.MakeAgentID(kind, in.SessionID)
 	a, err := lc.Agent(id)
 	if err != nil {
-		return
+		// 원격 연결 세션인데 이 PC 데몬에 카드가 없음 (다른 PC 데몬에만 등록된 채 다시 열림): 이 PC 에도 카드를 만든다.
+		// 이 PC 의 깨우기·재부팅 복구(restore.go)가 이 카드로 창을 다시 연다.
+		if !c.Remote() {
+			return
+		}
+		a = core.AgentView{}
 	}
-	if kind == "claude-code" && (a.Pid == nil || *a.Pid != pid || a.PidStart != core.ProcMark(pid)) {
+	if kind == "claude-code" && a.ID != "" && (a.Pid == nil || *a.Pid != pid || a.PidStart != core.ProcMark(pid)) {
 		_ = lc.SetPid(id, pid) // 예전 PID 가 남아 있으면(그 번호를 다른 프로그램이 쓰는 중이어도) 바로잡는다
 		if a, err = lc.Agent(id); err != nil {
 			return
@@ -228,6 +233,9 @@ func refreshLocalPid(c *client.Client, kind string, in Input) {
 	reg := core.RegisterInput{Kind: kind, SessionID: in.SessionID, Pid: &pid, PidExact: kind == "claude-code"}
 	if in.Cwd != "" {
 		reg.Cwd = &in.Cwd
+	}
+	if ra, err := c.Agent(id); err == nil && ra.Name != "" { // 이 PC 카드도 연결된 PC 의 카드 이름으로 (claude-code-xxxx 대신)
+		reg.Name = &ra.Name
 	}
 	_, _ = lc.Register(reg)
 }
