@@ -522,6 +522,7 @@ func (s *Server) remoteHandler() http.Handler {
 	pass("POST /rooms", rule{actor: true})
 	pass("POST /rooms/{r}/invites", rule{actor: true})
 	pass("POST /rooms/{r}/invites/respond", rule{actor: true})
+	pass("POST /rooms/{r}/owner", rule{actor: true}) // 원격은 지금 방장 에이전트만 넘길 수 있다
 	pass("POST /rooms/{r}/requests", rule{actor: true})
 	pass("POST /rooms/{r}/requests/respond", rule{actor: true})
 	pass("POST /rooms/{r}/say", rule{actor: true, mine: true})

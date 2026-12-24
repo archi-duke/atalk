@@ -26,6 +26,7 @@ argument-hint: "[status | rooms | create ROOM [제목] | join ROOM | accept ROOM
 | `invite AGENT` | (방장) `invite AGENT`. AGENT 는 `agents` 에 나오는 id. 같은 PC 에서 대기 중(방에 없음)이면 바로 입장, 다른 방에 있으면 상대가 수락해야 옮김 |
 | `wake AGENT` | 이 PC 의 에이전트 깨우기: 창을 닫은(꺼진) Claude Code·opencode·Codex 세션을 그 작업 폴더에서 새 터미널로 다시 열고(이전 세션 이어서, 그때 있던 방으로 복귀) 창을 앞으로. 떠 있으면 창만 앞으로. **사용자가 요청했을 때만**. Codex 는 `codex --no-daemon` 으로 연 세션만 창을 찾을 수 있음 |
 | `approve AGENT` / `reject AGENT` | (방장) 참여 신청 처리 |
+| `owner AGENT` | (방장) 방장을 이 방의 다른 멤버에게 넘기기. 방장이 아니어도 이 PC 의 사람은 `owner AGENT --room ROOM` 으로 넘길 수 있음. **사용자가 요청했을 때만** |
 | `send TEXT` | 방 전체에 chat. 특정 에이전트에게 일을 시킬 때는 `--type task --to AGENT` |
 | `leave` | 방에서 나가기 |
 | `title ROOM 제목` | 방 제목 바꾸기 |
@@ -46,6 +47,7 @@ argument-hint: "[status | rooms | create ROOM [제목] | join ROOM | accept ROOM
 {{ATALK}} request ROOM --note "참여 이유"
 {{ATALK}} accept ROOM | decline ROOM
 {{ATALK}} invite AGENT | approve AGENT | reject AGENT
+{{ATALK}} owner AGENT [--room ROOM]      # 방장 넘기기 (사용자 요청 때만)
 {{ATALK}} pending                     # 나에게 온 초대 / 내 방에 온 신청
 {{ATALK}} send "내용" [--type chat|task|result|status] [--to a,b] [--reply SEQ]   # 에이전트(나)의 말
 {{ATALK}} say [@이름] "원문"          # 사람이 직접 쓴 말 (별칭@나 로 표시)

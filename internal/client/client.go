@@ -443,6 +443,11 @@ func (c *Client) Invite(agent, room, target string) error {
 	return c.call("POST", "/rooms/"+esc(room)+"/invites", map[string]string{"agent": agent, "target": target}, nil, 0)
 }
 
+// TransferOwner 는 방장을 target 에게 넘긴다. agent 가 "" 이면 사람(이 PC 화면·터미널)으로.
+func (c *Client) TransferOwner(agent, room, target string) error {
+	return c.call("POST", "/rooms/"+esc(room)+"/owner", map[string]string{"agent": agent, "target": target}, nil, 0)
+}
+
 func (c *Client) RespondInvite(agent, room string, accept bool) error {
 	return c.call("POST", "/rooms/"+esc(room)+"/invites/respond", map[string]any{"agent": agent, "accept": accept}, nil, 0)
 }

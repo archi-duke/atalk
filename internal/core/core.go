@@ -1886,6 +1886,51 @@ func (c *Atalk) leaveInternal(agent, event, reason string) {
 	}
 }
 
+// setOwner 는 방장을 target 으로 바꾸고 나머지 멤버를 member 로 둔다. target 은 이 방 멤버여야 한다.
+func (c *Atalk) setOwner(room *Room, target, why string) {
+	room.Owner = ptr(target)
+	for _, e := range c.membersOf(room.RoomID) {
+		if e.agent == target {
+			e.m.Role = RoleOwner
+		} else {
+			e.m.Role = RoleMember
+		}
+	}
+	c.saveMemberships()
+	c.saveRoom(room)
+	c.logMembership(MembershipEvent{TS: c.ts(), Agent: target, Room: room.RoomID, Event: "owner_transfer", Detail: why})
+	c.systemMessage(room.RoomID, fmt.Sprintf("방장 변경 → %s (%s)", c.nameOf(target), why), false)
+	c.emit(Event{Type: "membership", To: []string{target}, Data: map[string]any{"agent": target, "room": room.RoomID, "action": "owner"}})
+}
+
+// TransferOwner 는 방장을 target 에게 넘긴다. by 가 "" 이면 이 PC 화면·터미널의 사람이고, 아니면 지금 방장이어야 한다.
+// target 은 이 방의 멤버여야 한다.
+func (c *Atalk) TransferOwner(by, r, target string) (v RoomView, err error) {
+	err = c.guard(func() error {
+		room, err := c.requireRoom(r, true)
+		if err != nil {
+			return err
+		}
+		who := c.humanOf("") + " (사람)"
+		if by != "" {
+			if err := c.requireOwner(by, room); err != nil {
+				return err
+			}
+			who = c.nameOf(by)
+		}
+		if m, ok := c.memberships[target]; !ok || m.Room != r {
+			return bad("not_member", "%s 는 이 방 멤버가 아님", target)
+		}
+		if room.Owner != nil && *room.Owner == target {
+			return conflict("already_owner", "%s 는 이미 방장", target)
+		}
+		c.setOwner(room, target, who+"이 넘김")
+		v = c.roomView(room)
+		return nil
+	})
+	return
+}
+
 // fixOwner: 가장 먼저 들어온 멤버(in_room 우선)에게 방장을 넘기고, 아무도 없으면 방을 닫는다.
 func (c *Atalk) fixOwner(room *Room, why string) {
 	members := c.membersOf(room.RoomID)
@@ -1900,19 +1945,7 @@ func (c *Atalk) fixOwner(room *Room, why string) {
 		next = &members[0]
 	}
 	if next != nil {
-		room.Owner = ptr(next.agent)
-		for _, e := range members {
-			if e.agent == next.agent {
-				e.m.Role = RoleOwner
-			} else {
-				e.m.Role = RoleMember
-			}
-		}
-		c.saveMemberships()
-		c.saveRoom(room)
-		c.logMembership(MembershipEvent{TS: c.ts(), Agent: next.agent, Room: room.RoomID, Event: "owner_transfer", Detail: why})
-		c.systemMessage(room.RoomID, fmt.Sprintf("방장 변경 → %s (%s)", c.nameOf(next.agent), why), false)
-		c.emit(Event{Type: "membership", To: []string{next.agent}, Data: map[string]any{"agent": next.agent, "room": room.RoomID, "action": "owner"}})
+		c.setOwner(room, next.agent, why)
 		return
 	}
 	if room.Persistent { // 사람이 만든 방: 닫지 않고 방장 없이 남긴다
