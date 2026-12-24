@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,5 +57,24 @@ func TestWake(t *testing.T) {
 	}
 	if _, err := srv.wake(remote.Agent.ID); err == nil || !strings.Contains(err.Error(), "이 PC") {
 		t.Fatalf("다른 PC 에이전트는 거절: %v", err)
+	}
+}
+
+func TestAddPermissionMode(t *testing.T) {
+	base := []string{"claude", "--resume", "s1"}
+	cases := []struct {
+		mode string
+		want string
+	}{
+		{"bypassPermissions", "claude --permission-mode bypassPermissions --resume s1"},
+		{"acceptEdits", "claude --permission-mode acceptEdits --resume s1"},
+		{"", "claude --resume s1"},
+		{"default", "claude --resume s1"},
+		{"evil; rm", "claude --resume s1"},
+	}
+	for _, tc := range cases {
+		if got := strings.Join(addPermissionMode(slices.Clone(base), tc.mode), " "); got != tc.want {
+			t.Errorf("%q → %q", tc.mode, got)
+		}
 	}
 }

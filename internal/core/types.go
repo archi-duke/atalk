@@ -182,6 +182,9 @@ type Config struct {
 	// HeadlessPermissionMode 는 헤드리스 턴(claude -p)의 권한 모드 (--permission-mode). 창이 없어 허가를 물을 수 없으므로
 	// 허용 목록에 없는 도구는 거부된다. "" 이면 Claude Code 설정을 따름. acceptEdits | bypassPermissions | plan | default
 	HeadlessPermissionMode string `json:"headless_permission_mode,omitempty"`
+	// WakePermissionMode 는 깨우기·CLI 로 다시 열기(claude --resume)에 붙이는 권한 모드 (--permission-mode).
+	// "" 이면 그 세션이 마지막으로 쓰던 모드를 이어받는다 (대화 기록의 permission-mode). acceptEdits | bypassPermissions | plan | default
+	WakePermissionMode string `json:"wake_permission_mode,omitempty"`
 }
 
 var LogStates = []string{"received", "working", "done", "skipped", "failed"}

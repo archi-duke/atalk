@@ -3128,6 +3128,11 @@ func (c *Atalk) SetConfig(in Config) (cfg Config, err error) {
 		default:
 			return bad("invalid_mode", "headless_permission_mode 는 default | acceptEdits | bypassPermissions | plan (비우면 Claude Code 설정)")
 		}
+		switch in.WakePermissionMode {
+		case "", "default", "acceptEdits", "bypassPermissions", "plan":
+		default:
+			return bad("invalid_mode", "wake_permission_mode 는 default | acceptEdits | bypassPermissions | plan (비우면 세션이 쓰던 모드)")
+		}
 		in.MachineName = strings.TrimSpace(in.MachineName)
 		if len([]rune(in.MachineName)) > 40 || strings.ContainsAny(in.MachineName, "\r\n") {
 			return bad("invalid_machine_name", "PC 이름은 한 줄, 40자 이하")
