@@ -57,3 +57,11 @@ func TestRebooted(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentProcName(t *testing.T) {
+	for name, want := range map[string]bool{"claude.exe": true, "claude": true, "node": true, "opencode.exe": true, "svchost.exe": false, "": false, "claude-helper": false} {
+		if agentProcName.MatchString(name) != want {
+			t.Errorf("%q", name)
+		}
+	}
+}

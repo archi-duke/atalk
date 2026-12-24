@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -62,8 +63,16 @@ func restorable(v core.AgentView) bool {
 		(v.Kind == "claude-code" || v.Kind == "codex" || v.Kind == "opencode")
 }
 
+// agentProcName: 에이전트 창의 프로세스 이름 (Claude Code·Codex·opencode, 또는 그것을 돌리는 node·bun).
+var agentProcName = regexp.MustCompile(`(?i)^(claude|codex|opencode|node|bun)(\.exe)?$`)
+
+// agentAlive: 카드의 프로세스가 살아 있는지. 시작 시각 표식이 없는 예전 카드는 재부팅 뒤 같은 PID 를
+// 다른 프로그램(svchost 등)이 쓸 수 있어, 프로세스 이름도 에이전트의 것인지 본다.
 func agentAlive(v core.AgentView) bool {
-	return v.Pid != nil && v.Status != "offline" && core.SameProc(*v.Pid, v.PidStart)
+	if v.Pid == nil || v.Status == "offline" || !core.SameProc(*v.Pid, v.PidStart) {
+		return false
+	}
+	return v.PidStart != "" || agentProcName.MatchString(procs.Name(*v.Pid))
 }
 
 // nextRestoreList 는 지금 카드들로 기억할 목록을 새로 만든다 (prev 에서 아직 오래되지 않은 꺼진 세션은 남긴다).
