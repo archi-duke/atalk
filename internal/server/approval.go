@@ -142,23 +142,29 @@ func (s *Server) approvalRoutes(h func(string, handler)) {
 		if err := readBody(r, &b); err != nil {
 			return nil, err
 		}
-		s.approvals.mu.Lock()
-		ch, ok := s.approvals.m[r.PathValue("id")]
-		s.approvals.mu.Unlock()
-		if !ok {
-			if c.Asking(r.PathValue("id")) { // atalk ask 질문: 답을 사람 메시지로 보내 에이전트를 깨운다
-				ans := b.Answer
-				if ans == "" {
-					ans = map[bool]string{true: "허용", false: "거부"}[b.Allow]
-				}
-				return map[string]any{}, c.AnswerAsk(r.PathValue("id"), ans)
-			}
-			return nil, &core.Error{Status: 409, Code: "no_approval", Message: "기다리는 확인 요청이 없음 (이미 답했거나 CLI 에서 답함)"}
-		}
-		select {
-		case ch <- approvalAnswer{allow: b.Allow || b.Answer != "", answer: b.Answer}:
-		default:
-		}
-		return map[string]any{}, nil
+		return map[string]any{}, s.answerCard(r.PathValue("id"), b.Allow, b.Answer, nil)
 	})
+}
+
+// answerCard 는 웹 카드의 답을 보낸다: CLI 의 허가 창·선택 질문이 기다리면 그 창의 답으로, atalk ask 질문이면 사람 메시지로.
+// v 는 패스키로 승인한 답일 때의 확인 (사람 메시지에 붙는다).
+func (s *Server) answerCard(agent string, allow bool, answer string, v *core.Verification) error {
+	s.approvals.mu.Lock()
+	ch, ok := s.approvals.m[agent]
+	s.approvals.mu.Unlock()
+	if !ok {
+		if s.Core.Asking(agent) { // atalk ask 질문: 답을 사람 메시지로 보내 에이전트를 깨운다
+			ans := answer
+			if ans == "" {
+				ans = map[bool]string{true: "허용", false: "거부"}[allow]
+			}
+			return s.Core.AnswerAskV(agent, ans, v)
+		}
+		return &core.Error{Status: 409, Code: "no_approval", Message: "기다리는 확인 요청이 없음 (이미 답했거나 CLI 에서 답함)"}
+	}
+	select {
+	case ch <- approvalAnswer{allow: allow || answer != "", answer: answer}:
+	default:
+	}
+	return nil
 }

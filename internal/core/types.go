@@ -143,6 +143,16 @@ type Message struct {
 	Human string `json:"human,omitempty"`
 	// Echo 는 사람이 에이전트 창(CLI)에 직접 입력한 말을 대화 기록으로만 남긴 것. 어떤 에이전트에게도 전달·알림하지 않는다.
 	Echo bool `json:"echo,omitempty"`
+	// Verified 는 사람이 패스키(지문·얼굴·PIN)로 직접 승인한 메시지일 때만 데몬이 붙인다 (server/passkey.go).
+	// 요청 본문으로는 정할 수 없다 — 에이전트가 사람의 승인을 흉내 내지 못하게.
+	Verified *Verification `json:"verified,omitempty"`
+}
+
+// Verification 은 메시지를 사람이 직접 승인했다는 데몬의 확인.
+type Verification struct {
+	By  string `json:"by"`  // "passkey"
+	Key string `json:"key"` // 승인에 쓴 패스키 이름 (등록할 때 정한 기기 이름)
+	At  string `json:"at"`
 }
 
 // Config 는 <root>/config.json. 이 PC 의 공통 설정.
@@ -365,4 +375,6 @@ type PostInput struct {
 	Body    string   `json:"body"`
 	// Human 이 true 면 사람이 직접 입력한 메시지. 데몬이 별칭(카드 human → config user → "사용자")을 붙인다.
 	Human bool `json:"human,omitempty"`
+	// Verified 는 데몬 안에서만 정한다 (패스키 확인을 마친 사람의 말). JSON 본문으로는 받지 않는다.
+	Verified *Verification `json:"-"`
 }
