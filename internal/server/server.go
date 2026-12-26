@@ -68,6 +68,7 @@ type Server struct {
 	summary      summarizer                  // 간단히 보기 요약 (summary.go)
 	askJ         askJudge                    // 질문 카드 판정 (ask_judge.go)
 	rs           restoreState                // 재부팅 복구 (restore.go)
+	pk           passkeyState                // 사람의 승인 확인 (passkey.go)
 }
 
 func New(opts Options) (*Server, error) {
@@ -245,6 +246,7 @@ func (s *Server) routes() http.Handler {
 	s.adminRoutes(h)
 	s.remoteAdminRoutes(h)
 	s.approvalRoutes(h)
+	s.passkeyRoutes(h)
 	h("POST /rooms/{r}/summaries", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.summaries(r) })
 	h("POST /agents/{id}/auto-ask", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.postAutoAsk(r) })
 	h("GET /names", func(w http.ResponseWriter, r *http.Request) (any, error) {

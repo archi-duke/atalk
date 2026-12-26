@@ -431,6 +431,13 @@
   .compose textarea:focus { border-color:var(--accent); }
   .compose button { border:0; border-radius:10px; padding:8px 14px; background:var(--mine); color:var(--mine-fg); font-weight:700; cursor:pointer; flex:none; }
   .compose button:disabled { opacity:.5; cursor:default; }
+  .compose #sendPk { background:transparent; border:1px solid var(--line, #ccc); color:inherit; padding:8px 10px; }
+  .who .tag.pk { background:#2e7d32; }
+  .pk-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:4px 0; border-bottom:1px solid var(--line, #eee); font-size:13px; }
+  .pk-row .pk-st { font-size:11px; padding:1px 6px; border-radius:6px; background:#2e7d32; color:#fff; }
+  .pk-row .pk-st.pending { background:#e0a526; }
+  .pk-row .pk-meta { opacity:.7; font-size:12px; }
+  .pk-row button { margin-left:auto; }
   .send-err { color:var(--fail); font-size:12px; padding:0 12px 6px; background:var(--panel); }
   .send-err:empty { display:none; }
 
@@ -496,6 +503,7 @@
     <div class="replying" id="replying" hidden></div>
     <form class="compose" id="compose" hidden>
       <textarea id="text" rows="1" placeholder="메시지 입력"></textarea>
+      <button type="button" id="sendPk" title="패스키(지문·얼굴·PIN)로 확인하고 보내기 — 머지·운영 반영처럼 되돌리기 어려운 일의 승인" aria-label="패스키로 확인하고 보내기" hidden>🔐</button>
       <button type="submit" id="send">전송</button>
     </form>
     <div class="send-err" id="sendErr"></div>
@@ -581,6 +589,13 @@
           <h3>사람</h3>
           <label class="f"><span>사용자 별칭</span><input type="text" id="sUser" maxlength="32" placeholder="사용자"></label>
           <p class="note">사람이 직접 쓴 메시지에 "별칭@에이전트" 로 표시됩니다. 에이전트마다 다르게 하려면 <code>atalk card --human</code>.</p>
+        </section>
+        <section id="sPkSec">
+          <h3>패스키 (사람 승인)</h3>
+          <div id="sPkList"></div>
+          <div class="f"><input type="text" id="sPkName" maxlength="40" placeholder="기기 이름 (예: 내 휴대폰)" aria-label="패스키 기기 이름"><button type="button" class="btn2" id="sPkAdd">이 기기로 패스키 등록</button></div>
+          <p class="note" id="sPkNote"></p>
+          <p class="note">패스키로 승인한 말에는 🔐 표시가 붙고, 에이전트는 <code>atalk verified SEQ</code> 로 데몬 기록을 확인한 뒤에만 머지·운영 반영·권한 변경·삭제를 합니다. 서명 키는 기기 보안칩 안에 있고 지문·얼굴·PIN 을 거쳐야 하므로 에이전트가 흉내 낼 수 없습니다. 첫 패스키는 바로 쓰이고, 그 뒤 패스키는 이미 등록된 패스키로 승인해야 쓰입니다. 패스키는 주소마다 따로입니다 (이 PC 는 http://localhost:포트, 밖에서는 HTTPS 도메인 주소. IP 주소로 연 화면에서는 안 됨). PC 브라우저에서는 휴대폰 QR 로도 승인할 수 있습니다.</p>
         </section>
         <section id="sAutoSec">
           <h3>시작</h3>
@@ -953,7 +968,7 @@ function echoTag(m, bySeq) {
     : '<span class="tag" title="에이전트가 일하면서 자기 CLI 화면에 쓴 글 (웹·방 메시지에 대한 진행 상황 등). 기록만 하고 다른 에이전트에게는 알리지 않음">진행 안내</span>';
 }
 function senderLabel(m, bySeq) {
-  return m.human ? esc(m.human) + "@" + esc(nameOf(m.from)) + '<span class="tag">사람</span>' + (m.echo ? '<span class="tag" title="에이전트 창(CLI)에 직접 입력한 말. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 입력</span>' : "")
+  return m.human ? esc(m.human) + "@" + esc(nameOf(m.from)) + '<span class="tag">사람</span>' + (m.verified ? '<span class="tag pk" title="패스키로 확인한 사람의 승인 (키: ' + esc(m.verified.key) + ")" + '">🔐 패스키</span>' : "") + (m.echo ? '<span class="tag" title="에이전트 창(CLI)에 직접 입력한 말. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 입력</span>' : "")
     : esc(nameOf(m.from)) + (m.echo ? echoTag(m, bySeq) : "");
 }
 const isMine = (m) => (viewer === "human" ? !!m.human : m.from === viewer);
@@ -1425,6 +1440,10 @@ $("#msgs").addEventListener("click", (e) => {
   if (ap) { // 확인 요청에 웹에서 답함 (허가 [허용]/[거부] 또는 질문의 선택지)
     ap.disabled = true;
     const body = ap.dataset.answer !== undefined ? { allow: true, answer: ap.dataset.answer } : { allow: ap.dataset.approve === "1" };
+    if (pkUsable() && body.allow) { // 이 주소에 패스키가 있으면 승인은 패스키로 (거부는 그냥)
+      pkAssert({ kind: "answer", agent: ap.dataset.agentId, ...body }).catch((err) => { ap.disabled = false; alert(pkErr(err)); });
+      return;
+    }
     fetch("/agents/" + encodeURIComponent(ap.dataset.agentId) + "/approval", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       .then((r) => r.json()).then((r) => { if (!r.ok) alert(r.error?.message || "답하지 못함"); }).catch((err) => alert(String(err)));
     return;
@@ -2212,15 +2231,17 @@ $("#compose").onsubmit = async (e) => {
   if (!text || !chat) return;
   const reply = replyTo && replyTo.room === chat.room.room_id ? replyTo : null, typed = typedMentions();
   const sentIn = chat.room.room_id;
+  const usePk = sendWithPk; sendWithPk = false;
   $("#send").disabled = true; $("#sendErr").textContent = "";
   try {
-    const res = await fetch("/rooms/" + encodeURIComponent(sentIn) + "/say", {
-      method: "POST", headers: { "content-type": "application/json" },
-      // 받는 대상은 글과 따로 id 로 보낸다. 직접 친 @이름 만 글 그대로 보내 서버가 나눈다. 답장은 그 말풍선을 쓴 에이전트에게만
-      body: JSON.stringify(reply ? { agent: via, to: [reply.from], text: typed ? typed.body : text, reply_to: reply.seq }
-        : typed && typed.named ? { agent: via, text }
-        : { agent: via, to: currentTargets().filter((t) => t !== "ALL"), text }),
-    }).then((r) => r.json());
+    // 받는 대상은 글과 따로 id 로 보낸다. 직접 친 @이름 만 글 그대로 보내 서버가 나눈다. 답장은 그 말풍선을 쓴 에이전트에게만
+    const sayBody = reply ? { agent: via, to: [reply.from], text: typed ? typed.body : text, reply_to: reply.seq }
+      : typed && typed.named ? { agent: via, text }
+      : { agent: via, to: currentTargets().filter((t) => t !== "ALL"), text };
+    const res = usePk ? await pkAssert({ kind: "say", room: sentIn, ...sayBody }).catch((err) => { throw new Error(pkErr(err)); })
+      : await fetch("/rooms/" + encodeURIComponent(sentIn) + "/say", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sayBody),
+      }).then((r) => r.json());
     if (!res.ok) throw new Error(res.error?.message || "보내지 못함");
     lastSentAt = Date.now();
     if (reply) { replyTo = null; renderReplying(); }
@@ -2328,6 +2349,7 @@ async function openSettings() {
   $("#sAutoSec").hidden = info.os !== "windows";
   $("#sAuto").checked = !!info.autostart;
   $("#sPort").value = info.port;
+  renderPk().catch(() => {});
   $("#sPort").disabled = $("#sPortApply").disabled = !!info.env_port;
   // 대화방
   $("#sLimit").value = cfg.default_max_messages || "";
@@ -2636,6 +2658,73 @@ if (DATA) {
   setInterval(loadRestore, 30000);
   if (location.hash.length > 1) cfgReady.finally(() => openRoom(decodeURIComponent(location.hash.slice(1)))); // http://127.0.0.1:7420/#방이름
 }
+// ── 패스키 (사람 승인) ──
+// 서명은 기기 보안칩에서 지문·얼굴·PIN 을 거쳐서만 나오고, 데몬이 검증한 뒤에만 메시지에 🔐(verified)를 붙인다 (server/passkey.go)
+let pk = { keys: [], here: 0, active: 0, rp_id: "" }, sendWithPk = false;
+const pkOK = () => !!(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+const pkUsable = () => pkOK() && pk.here > 0;
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const pkErr = (err) => err?.name === "NotAllowedError" ? "패스키 확인이 취소되었거나 시간이 지났습니다" : String(err?.message || err);
+async function loadPk() {
+  const r = await j("/passkeys").catch(() => null);
+  if (r && r.ok) pk = r;
+  $("#sendPk").hidden = !pkUsable();
+  return pk;
+}
+async function pkAssert(action) {
+  const b = await send("POST", "/passkeys/assert/begin", action), o = b.options;
+  const cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout,
+    allowCredentials: o.allowCredentials.map((c) => ({ type: c.type, id: unb64u(c.id) })) } });
+  return send("POST", "/passkeys/assert/finish", { challenge_id: b.challenge_id, id: b64u(cred.rawId), client_data: b64u(cred.response.clientDataJSON),
+    auth_data: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
+}
+async function pkRegister(name) {
+  const b = await send("POST", "/passkeys/register/begin", { name }), o = b.options;
+  const cred = await navigator.credentials.create({ publicKey: { ...o, challenge: unb64u(o.challenge), user: { ...o.user, id: unb64u(o.user.id) },
+    excludeCredentials: o.excludeCredentials.map((c) => ({ type: c.type, id: unb64u(c.id) })) } });
+  const pub = cred.response.getPublicKey?.();
+  if (!pub) throw new Error("이 브라우저는 패스키 공개키를 꺼내 주지 않습니다 — 최신 Chrome·Edge·Safari 를 쓰세요");
+  return send("POST", "/passkeys/register/finish", { challenge_id: b.challenge_id, id: b64u(cred.rawId), client_data: b64u(cred.response.clientDataJSON),
+    auth_data: b64u(cred.response.getAuthenticatorData()), public_key: b64u(pub), alg: cred.response.getPublicKeyAlgorithm() });
+}
+async function renderPk() {
+  await loadPk();
+  const when = (t) => t ? new Date(t).toLocaleString() : "";
+  $("#sPkList").innerHTML = pk.keys.length ? pk.keys.map((k) => '<div class="pk-row"><b>' + esc(k.name) + "</b>" +
+    '<span class="pk-st' + (k.status === "pending" ? " pending" : "") + '">' + (k.status === "pending" ? "승인 대기" : "쓰는 중") + "</span>" +
+    '<span class="pk-meta">' + esc(k.rp_id) + " · 등록 " + esc(when(k.created_at)) + (k.last_used ? " · 마지막 사용 " + esc(when(k.last_used)) : "") + "</span>" +
+    (k.status === "pending" ? '<button type="button" class="btn2" data-pk-approve="' + esc(k.id) + '">패스키로 승인</button><button type="button" class="btn2" data-pk-discard="' + esc(k.id) + '">지우기</button>'
+      : '<button type="button" class="btn2" data-pk-delete="' + esc(k.id) + '">패스키로 삭제</button>') + "</div>").join("")
+    : '<p class="note">등록된 패스키가 없습니다. 지금은 사람 메시지를 패스키로 확인하지 않습니다.</p>';
+  const note = pk.unavailable ? pk.unavailable : !pkOK() ? "이 브라우저(또는 HTTPS 가 아닌 주소)에서는 패스키를 쓸 수 없습니다."
+    : pk.here ? "이 주소(" + pk.rp_id + ")에서 패스키로 승인할 수 있습니다. 질문 카드의 승인 버튼과 입력창의 🔐 버튼이 패스키를 씁니다."
+    : pk.active ? "이 주소(" + pk.rp_id + ")에는 쓰이는 패스키가 없습니다. 여기서 등록하면 이미 등록된 패스키로 승인해야 쓰입니다." : "처음 등록하는 패스키는 바로 쓰입니다.";
+  $("#sPkNote").textContent = note;
+  $("#sPkAdd").disabled = !!pk.unavailable || !pkOK();
+}
+$("#sendPk").onclick = () => { sendWithPk = true; $("#compose").requestSubmit(); };
+$("#sPkAdd").onclick = async () => {
+  $("#setMsg").textContent = "";
+  try {
+    const r = await pkRegister($("#sPkName").value.trim() || (/iPhone|Android/i.test(navigator.userAgent) ? "휴대폰" : "이 PC 브라우저"));
+    $("#setMsg").textContent = r.key.status === "pending" ? "등록했습니다 — 이미 등록된 패스키로 승인해야 쓰입니다." : "패스키를 등록했습니다.";
+    $("#sPkName").value = "";
+  } catch (err) { $("#setMsg").textContent = pkErr(err); }
+  renderPk();
+};
+$("#sPkList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-pk-approve], [data-pk-discard], [data-pk-delete]");
+  if (!b) return;
+  $("#setMsg").textContent = "";
+  try {
+    if (b.dataset.pkDiscard) await send("POST", "/passkeys/discard", { key: b.dataset.pkDiscard });
+    else if (!pkUsable()) throw new Error("이 주소에 쓰이는 패스키가 없어 승인할 수 없습니다. 패스키를 등록한 주소(기기)에서 하세요.");
+    else await pkAssert(b.dataset.pkApprove ? { kind: "approve_key", key: b.dataset.pkApprove } : { kind: "delete_key", key: b.dataset.pkDelete });
+  } catch (err) { $("#setMsg").textContent = pkErr(err); }
+  renderPk();
+});
+loadPk();
 </script>
 </body>
 </html>

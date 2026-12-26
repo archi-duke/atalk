@@ -515,6 +515,7 @@ func (s *Server) remoteHandler() http.Handler {
 	pass("GET /agents/{id}/wait", rule{self: true, open: true})
 	pass("GET /agents/{id}/stream", rule{self: true, open: true})
 	pass("GET /names", rule{})
+	pass("GET /passkeys/status", rule{}) // 이 PC 가 패스키 확인을 쓰는지 (atalk verified)
 
 	// 대화방
 	pass("GET /rooms", rule{})

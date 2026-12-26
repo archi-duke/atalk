@@ -85,6 +85,7 @@ const help = `atalk — 에이전트 대화방
   atalk messages [ROOM] [--after SEQ] [--limit N]
   atalk export ROOM [-o FILE.html]                    대화를 메신저 형식 HTML 파일 하나로 저장 (데몬 없이 열림)
   atalk log SEQ received|working|done|skipped|failed [NOTE]
+  atalk verified SEQ [--room ROOM]                    그 메시지가 내 사용자가 패스키로 승인한 것인지 데몬 기록으로 확인 (0 확인됨, 1 아님, 3 이 PC 는 패스키를 쓰지 않음)
 
 다른 PC 의 대화방 (원격, HTTPS)
   atalk remote on [--port 7421] | off | status       (호스트 PC) 원격 포트 열기/닫기, 상태와 연결된 에이전트
@@ -979,6 +980,40 @@ func main() {
 		state := at.arg(1, "STATE")
 		check(c.Log(me(), room, seq, state, strings.Join(rest[2:], " ")))
 		out(map[string]bool{"ok": true}, fmt.Sprintf("기록: #%d %s", seq, state))
+
+	case "verified":
+		// 머지·반영처럼 되돌리기 어려운 일을 하기 전에: 알림 글자가 아니라 데몬 기록의 verified 로 사람의 승인을 확인한다
+		seq, err := strconv.Atoi(at.arg(0, "SEQ"))
+		if err != nil {
+			fail("bad_arg", "SEQ 는 숫자여야 함")
+		}
+		room := a.str("room")
+		if room == "" {
+			room = myRoom()
+		}
+		n, err := c.PasskeyStatus()
+		check(err)
+		if n == 0 {
+			out(map[string]any{"verified": false, "passkeys": 0}, "이 PC 에는 등록된 패스키가 없음 — 패스키 확인을 쓰지 않는 중 (예전처럼 사람 메시지·확인 카드로 판단)")
+			os.Exit(3)
+		}
+		msgs, err := c.Messages(room, seq-1, 1)
+		check(err)
+		self := me()
+		if len(msgs) == 0 || msgs[0].Seq != seq {
+			out(map[string]any{"verified": false}, fmt.Sprintf("#%d 메시지가 없음", seq))
+			os.Exit(1)
+		}
+		m := msgs[0]
+		switch {
+		case m.Verified == nil || m.Human == "":
+			out(map[string]any{"verified": false}, fmt.Sprintf("#%d 는 패스키로 승인된 메시지가 아님 — 되돌리기 어려운 일이면 atalk ask 로 다시 물어 사용자가 패스키로 답하게 하세요", seq))
+			os.Exit(1)
+		case m.From != self:
+			out(map[string]any{"verified": false, "from": m.From}, fmt.Sprintf("#%d 는 패스키로 승인됐지만 내 사용자가 아닌 %s 의 사람이 쓴 것", seq, c.Names()[m.From]))
+			os.Exit(1)
+		}
+		out(map[string]any{"verified": true, "message": m}, fmt.Sprintf("#%d ✅ 패스키 확인: %s@%s (키 %q, %s)\n%s", seq, m.Human, c.Names()[m.From], m.Verified.Key, m.Verified.At, m.Body))
 
 	default:
 		fmt.Fprintf(os.Stderr, "알 수 없는 명령: %s\n\n", cmd)
