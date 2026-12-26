@@ -265,6 +265,7 @@
   .members { display:none; padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); font-size:12px; color:var(--muted); }
   .members.open { display:block; }
   .members span { display:inline-block; margin:2px 10px 2px 0; }
+  .members .m-st { margin:0; color:var(--muted); }
   #msgs { flex:1; overflow-y:auto; overflow-x:hidden; padding:12px 12px 20px; }
 
   .day { text-align:center; margin:14px 0 10px; }
@@ -1456,7 +1457,7 @@ function renderChat(scroll) {
   $("#purpose").textContent = room.description ? "목적: " + room.description : "";
   $("#purpose").title = room.description || "";
   $("#sub").textContent = (room.owner ? "" : "방장 없음 · ") + "멤버 " + room.members.length + (room.closed_at ? " · 닫힌 방" : "") + (DATA ? " · " + new Date(DATA.exported_at).toLocaleString("ko-KR") + " 내보냄" : "");
-  $("#members").innerHTML = room.members.map((m) => '<span data-agent="' + esc(m.agent) + '" title="' + FOCUS_HINT + '"><span class="dot st-' + m.state + '"></span>' + esc(m.name) + (m.role === "owner" ? " (방장)" : "") + "</span>").join("");
+  $("#members").innerHTML = presenceRows(room, chat.logs || []).map(({ m, cls, text }) => '<span data-agent="' + esc(m.agent) + '" title="' + esc(m.name + ": " + text) + " · " + FOCUS_HINT + '"><span class="dot st-' + (cls === "busy" || cls === "stale" ? cls : m.state) + '"></span>' + esc(m.name) + (m.role === "owner" ? " (방장)" : "") + (cls === "busy" || cls === "stale" ? ' <span class="m-st">' + esc(text) + "</span>" : "") + "</span>").join("");
   renderCompose(room);
   renderPresence(room, chat.logs || []);
   renderTyping();
@@ -2006,6 +2007,21 @@ function noteDoing(id, text) {
   agents[id].doing = text;
   agents[id].busy = true;
   renderTyping();
+}
+// 에이전트 상태 이벤트(작업 시작·끝, 확인 필요)를 받은 즉시 화면에 반영한다. 방 정보·기록을 다시 읽는 refresh 는
+// 외부 주소(relay)·휴대폰에서 몇 초씩 걸리고 이벤트가 몰리면 차례를 기다리므로, 그동안 상태가 늦게 바뀌어 보였다.
+// 정확한 값은 뒤따르는 refresh 가 다시 채운다.
+function onAgentEvent(d) {
+  const a = agents[d?.agent];
+  if (!a) return;
+  if (d.action === "activity") {
+    a.busy = !!d.busy;
+    if (!d.busy) a.doing = "";
+    for (const r of [chat?.room, ...rooms]) for (const m of r?.members || []) if (m.agent === d.agent) m.busy = !!d.busy;
+  } else if (d.action === "need_input") a.needs_input = d.text || "";
+  else return;
+  if (chat && !DATA) renderChat(false);
+  renderSide();
 }
 function renderTyping() {
   const el = $("#typing");
@@ -2611,6 +2627,7 @@ if (DATA) {
   const es = new EventSource("/events");
   ["message", "invite", "request", "membership", "log", "agent", "room", "config"].forEach((e) => es.addEventListener(e, refresh));
   es.addEventListener("config", () => loadAlias());
+  es.addEventListener("agent", (e) => { try { onAgentEvent(JSON.parse(e.data)); } catch {} });
   es.addEventListener("doing", (e) => { try { const d = JSON.parse(e.data); noteDoing(d.agent, d.doing); } catch {} });
   es.addEventListener("message", (e) => { try { onNewMessage(JSON.parse(e.data)); } catch {} });
   const cfgReady = loadAlias(); // 보기 단위(PAGE)를 알고 나서 방을 연다
