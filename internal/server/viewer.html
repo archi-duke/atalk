@@ -265,6 +265,7 @@
   .members { display:none; padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); font-size:12px; color:var(--muted); }
   .members.open { display:block; }
   .members span { display:inline-block; margin:2px 10px 2px 0; }
+  .members .m-st { margin:0; color:var(--muted); }
   #msgs { flex:1; overflow-y:auto; overflow-x:hidden; padding:12px 12px 20px; }
 
   .day { text-align:center; margin:14px 0 10px; }
@@ -397,6 +398,8 @@
   .typing .t .what { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; color:var(--fg); opacity:.8; }
   .typing .t.wait .what { opacity:.6; }
   .typing .t.bg .what { opacity:.7; }
+  .typing .t.bg.stale .what { opacity:1; color:#c0392b; }
+  .st-stale { background:#c0392b; }
   .typing .t.stall .el { color:var(--fail); }
   .typing .dots { display:inline-flex; gap:2px; flex:none; }
   .typing .dots i { width:4px; height:4px; border-radius:50%; background:var(--task); animation:pulse 1.2s ease-in-out infinite; }
@@ -1036,7 +1039,7 @@ function renderSide() {
     const row = (x) => {
       const ws = x.workspace ? '<span class="ws">📁 ' + esc(x.workspace) + "</span> · " : "";
       return '<div class="row' + (x.status === "offline" ? " offline" : "") + '" data-a="' + esc(x.id) + '" data-agent="' + esc(x.id) + '" title="' + FOCUS_HINT + '"><div class="ava' + imgCls(x.avatar) + '" style="background:' + (KIND_COLOR[x.kind] || "#8a9099") + '">' + icoInner(x.avatar, x.name) + '</div><div class="txt">' +
-        '<div class="top"><span class="title">' + esc(x.name) + '</span><span class="when"><span class="dot st-' + (x.busy || x.background?.length ? "busy" : x.status) + '"></span>' + (x.lobby ? '<span title="원격 대기실: 상대 화면의 확인 숫자와 같으면 초대하세요">대기실 🔑 ' + esc(x.lobby.confirm) + "</span>" : x.needs_input ? '<span class="ask-t" title="' + esc("사용자 확인 필요: " + x.needs_input + " (에이전트 창(CLI)에서 답하세요)") + '">🙋 확인 필요</span>' : x.shared ? '<span title="Codex 공유 백그라운드 서버에서 실행 중: 창을 찾을 수 없음 (codex --no-daemon 으로 열면 됨)">창 없음 · ' + esc(agentStatus(x).text) + "</span>" : (() => { const st = agentStatus(x); return '<span class="' + (st.cls === "off" ? "off-t" : "") + '" title="' + esc(st.title) + '">' + esc(st.text) + "</span>"; })()) + "</span></div>" +
+        '<div class="top"><span class="title">' + esc(x.name) + '</span><span class="when"><span class="dot st-' + (x.busy || bgFresh(x).length ? "busy" : bgStale(x).length ? "stale" : x.status) + '"></span>' + (x.lobby ? '<span title="원격 대기실: 상대 화면의 확인 숫자와 같으면 초대하세요">대기실 🔑 ' + esc(x.lobby.confirm) + "</span>" : x.needs_input ? '<span class="ask-t" title="' + esc("사용자 확인 필요: " + x.needs_input + " (에이전트 창(CLI)에서 답하세요)") + '">🙋 확인 필요</span>' : x.shared ? '<span title="Codex 공유 백그라운드 서버에서 실행 중: 창을 찾을 수 없음 (codex --no-daemon 으로 열면 됨)">창 없음 · ' + esc(agentStatus(x).text) + "</span>" : (() => { const st = agentStatus(x); return '<span class="' + (st.cls === "off" ? "off-t" : "") + '" title="' + esc(st.title) + '">' + esc(st.text) + "</span>"; })()) + "</span></div>" +
         '<div class="prev">' + ws + esc(x.kind) + (x.room ? " · " + esc(x.room) + (x.role === "owner" ? " (방장)" : "") : "") + (x.spawned_by ? " · <span title=\"하위 에이전트: 이 에이전트가 띄운 협업 세션\">↳ " + esc(nameOf(x.spawned_by)) + " 의 하위</span>" : "") + (x.description ? " · " + esc(x.description) : "") + (x.lobby?.ip ? " · 주소 " + esc(x.lobby.ip) : "") + (x.provisional ? " · <span title=\"새로 켠 세션. 사람이 입력하거나 방에 들어가면 확정됩니다\">아직 안 씀</span>" : "") + "</div></div>" +
         headlessButtons(x) +
         (canWake(x) ? '<button class="wake" data-wake="' + esc(x.id) + '" title="' + (x.status === "offline" || x.status === "away" ? "이 세션을 작업 폴더에서 새 터미널로 다시 열고(이전 세션 이어서) 창을 앞으로" : "이 에이전트의 CLI 창을 앞으로") + '">깨우기</button>' : "") +
@@ -1084,7 +1087,7 @@ function renderSide() {
     const badge = asking.length
       ? '<span class="rbadge ask" title="사용자 확인 필요: ' + esc(asking.map((m) => m.name + " — " + agents[m.agent].needs_input).join(" / ")) + '">' + (unseen ? (unseen > 99 ? "99+" : unseen) : "!") + "</span>"
       : unseen ? '<span class="rbadge' + (p && p.type === "result" ? " done" : "") + '" title="확인하지 않은 메시지' + (p && p.type === "result" ? " (마지막은 작업 결과)" : "") + '">' + (unseen > 99 ? "99+" : unseen) + "</span>" : "";
-    const working = !x.closed_at && x.members.some((m) => m.state !== "away" && (m.busy || agents[m.agent]?.background?.length)); // 백그라운드 작업을 기다리는 멤버도 일하는 중
+    const working = !x.closed_at && x.members.some((m) => m.state !== "away" && (m.busy || bgFresh(agents[m.agent]).length)); // 백그라운드 작업을 기다리는 멤버도 일하는 중 (오래 멈춘 작업은 빼고)
     const workTitle = working ? (x.members.some((m) => m.busy && m.state !== "away") ? "멤버가 작업 중" : "멤버가 백그라운드 작업 중") : "";
     const plain = (t) => clean(t).replace(/\*\*|__|~~|`/g, "").replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, ""); // 미리보기는 마크다운 기호를 걷어 낸다
     const prev = p ? (p.type === "system" ? clean(p.body) : (p.human ? p.human + "@" : "") + nameOf(p.from) + ": " + plain(p.body)) : "메시지 없음";
@@ -1454,7 +1457,7 @@ function renderChat(scroll) {
   $("#purpose").textContent = room.description ? "목적: " + room.description : "";
   $("#purpose").title = room.description || "";
   $("#sub").textContent = (room.owner ? "" : "방장 없음 · ") + "멤버 " + room.members.length + (room.closed_at ? " · 닫힌 방" : "") + (DATA ? " · " + new Date(DATA.exported_at).toLocaleString("ko-KR") + " 내보냄" : "");
-  $("#members").innerHTML = room.members.map((m) => '<span data-agent="' + esc(m.agent) + '" title="' + FOCUS_HINT + '"><span class="dot st-' + m.state + '"></span>' + esc(m.name) + (m.role === "owner" ? " (방장)" : "") + "</span>").join("");
+  $("#members").innerHTML = presenceRows(room, chat.logs || []).map(({ m, cls, text }) => '<span data-agent="' + esc(m.agent) + '" title="' + esc(m.name + ": " + text) + " · " + FOCUS_HINT + '"><span class="dot st-' + (cls === "busy" || cls === "stale" ? cls : m.state) + '"></span>' + esc(m.name) + (m.role === "owner" ? " (방장)" : "") + (cls === "busy" || cls === "stale" ? ' <span class="m-st">' + esc(text) + "</span>" : "") + "</span>").join("");
   renderCompose(room);
   renderPresence(room, chat.logs || []);
   renderTyping();
@@ -1950,6 +1953,14 @@ const DEAF_HINT = "메시지 대기가 꺼져 있어 메시지가 와도 깨어�
 const deaf = (x) => !!x && x.kind === "claude-code" && !x.headless && !x.busy && !x.listening && !x.lobby && (x.status === "in_room" || x.status === "waiting");
 // 에이전트 상태 글: 에이전트 목록·대화방 목록·대화창이 모두 이것 하나로 (같은 에이전트가 곳에 따라 달리 보이지 않게).
 // m(방 멤버 정보)이 있으면 그 방 기준, 없으면 에이전트 카드 기준
+// 백그라운드 작업이 이만큼 지나도 끝나지 않으면 멈춘 것으로 본다 (예: docker 인증 도구가 응답 없이 기다림).
+// 일하는 중으로 세지 않고 "멈춘 듯" 으로 따로 보인다 — 작업 자체는 건드리지 않는다.
+const BG_STALE_MS = 60 * 60000;
+const BG_STALE_HINT = "1시간 넘게 끝나지 않은 백그라운드 작업 — 응답 없이 멈췄을 수 있습니다. 에이전트 창에서 확인하거나 그 작업을 끄면 사라집니다: ";
+function bgAgeMs(t) { return Date.now() - (Date.parse(t.since) || Date.now()); }
+function bgFresh(a) { return (a?.background || []).filter((t) => bgAgeMs(t) < BG_STALE_MS); }
+function bgStale(a) { return (a?.background || []).filter((t) => bgAgeMs(t) >= BG_STALE_MS); }
+function bgAge(list) { const ms = Math.max(...list.map(bgAgeMs)), h = Math.floor(ms / 3600000); return h >= 24 ? Math.floor(h / 24) + "일" : h >= 1 ? h + "시간" : Math.floor(ms / 60000) + "분"; }
 function agentStatus(a, m) {
   const status = m ? (m.state === "away" ? "away" : "in_room") : a?.status;
   const busy = m ? !!m.busy : !!a?.busy;
@@ -1959,6 +1970,8 @@ function agentStatus(a, m) {
   if (a?.needs_input) return { cls: "busy", text: "🙋 확인 필요", title: "사용자 확인 필요: " + a.needs_input + " (에이전트 창(CLI)에서 답하세요)" };
   if (busy) return { cls: "busy", text: "작업 중", title: "일하는 중 (CLI 에서 받은 일 포함)" };
   const noRoom = status === "waiting" ? " · 방 없음" : "";
+  const stale = bgStale(a);
+  if (a?.background?.length && stale.length === a.background.length) return { cls: "stale", text: "⚠ 백그라운드 멈춘 듯 · " + bgAge(stale), title: BG_STALE_HINT + stale.map((t) => t.text).join(", ") };
   if (a?.background?.length) return { cls: "busy", text: "⏳ 백그라운드" + (a.background.length > 1 ? " " + a.background.length : ""), title: "턴을 끝내고 백그라운드 작업의 결과를 기다리는 중 (끝나면 스스로 이어서 처리): " + a.background.map((t) => t.text).join(", ") };
   if (deaf(a)) return { cls: "off", text: "🔕 알림 꺼짐" + noRoom, title: DEAF_HINT };
   if (status === "waiting") return { cls: "idle", text: "방 없음", title: "켜져 있지만 들어간 방이 없음" };
@@ -1995,6 +2008,21 @@ function noteDoing(id, text) {
   agents[id].busy = true;
   renderTyping();
 }
+// 에이전트 상태 이벤트(작업 시작·끝, 확인 필요)를 받은 즉시 화면에 반영한다. 방 정보·기록을 다시 읽는 refresh 는
+// 외부 주소(relay)·휴대폰에서 몇 초씩 걸리고 이벤트가 몰리면 차례를 기다리므로, 그동안 상태가 늦게 바뀌어 보였다.
+// 정확한 값은 뒤따르는 refresh 가 다시 채운다.
+function onAgentEvent(d) {
+  const a = agents[d?.agent];
+  if (!a) return;
+  if (d.action === "activity") {
+    a.busy = !!d.busy;
+    if (!d.busy) a.doing = "";
+    for (const r of [chat?.room, ...rooms]) for (const m of r?.members || []) if (m.agent === d.agent) m.busy = !!d.busy;
+  } else if (d.action === "need_input") a.needs_input = d.text || "";
+  else return;
+  if (chat && !DATA) renderChat(false);
+  renderSide();
+}
 function renderTyping() {
   const el = $("#typing");
   if (!el) return;
@@ -2023,9 +2051,9 @@ function renderTyping() {
     }
     // 턴을 끝내고 백그라운드 작업을 기다리는 중 (측정·CI 대기 등) — 끝나면 스스로 깨어나 이어서 처리
     if (a?.background?.length && !a.needs_input) {
-      const bg = a.background, t0 = Math.min(...bg.map((t) => Date.parse(t.since) || Date.now()));
-      const what = "백그라운드: " + bg[0].text + (bg.length > 1 ? " 외 " + (bg.length - 1) : "");
-      rows.push('<div class="t bg" data-since="' + t0 + '" title="' + esc(m.name + " — 결과를 기다리는 중: " + bg.map((t) => t.text).join(", ")) + '">' + ico(m.agent) + "<b>" + esc(m.name) + '</b><span class="el"></span><span class="what">⏳ ' + esc(what) + "</span></div>");
+      const fresh = bgFresh(a), stale = !fresh.length, bg = stale ? a.background : fresh, t0 = Math.min(...bg.map((t) => Date.parse(t.since) || Date.now()));
+      const what = (stale ? "백그라운드가 " + bgAge(bg) + "째 끝나지 않음 (멈춘 듯): " : "백그라운드: ") + bg[0].text + (bg.length > 1 ? " 외 " + (bg.length - 1) : "");
+      rows.push('<div class="t bg' + (stale ? " stale" : "") + '" data-since="' + t0 + '" title="' + esc(stale ? m.name + " — " + BG_STALE_HINT + bg.map((t) => t.text).join(", ") : m.name + " — 결과를 기다리는 중: " + bg.map((t) => t.text).join(", ")) + '">' + (stale ? "" : ico(m.agent)) + "<b>" + esc(m.name) + '</b><span class="el"></span><span class="what">' + (stale ? "⚠ " : "⏳ ") + esc(what) + "</span></div>");
       continue;
     }
     // 사람이 이 에이전트에게 보낸 말을 아직 받지 않음 (깨어나는 중이거나 알림이 꺼져 있음)
@@ -2599,6 +2627,7 @@ if (DATA) {
   const es = new EventSource("/events");
   ["message", "invite", "request", "membership", "log", "agent", "room", "config"].forEach((e) => es.addEventListener(e, refresh));
   es.addEventListener("config", () => loadAlias());
+  es.addEventListener("agent", (e) => { try { onAgentEvent(JSON.parse(e.data)); } catch {} });
   es.addEventListener("doing", (e) => { try { const d = JSON.parse(e.data); noteDoing(d.agent, d.doing); } catch {} });
   es.addEventListener("message", (e) => { try { onNewMessage(JSON.parse(e.data)); } catch {} });
   const cfgReady = loadAlias(); // 보기 단위(PAGE)를 알고 나서 방을 연다
