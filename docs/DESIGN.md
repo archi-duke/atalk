@@ -179,6 +179,11 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | PUT | `/admin/autostart` | `{on}` 로그인 시 자동 시작 |
 | GET | `/admin/dirs?path=` | 폴더 탐색 (설정 화면). 빈 path 는 드라이브 목록(Windows) |
 | POST | `/admin/move-root` | `{path, mode: move\|switch}` → 위치 파일 저장 후 데몬이 새 폴더로 다시 시작. move 는 빈 폴더에만, 원래 폴더는 남김 |
+| GET | `/passkeys` | 패스키 목록 `{keys, active, here, rp_id, unavailable?}` (here = 이 화면 주소에서 쓸 수 있는 active 키 수) |
+| GET | `/passkeys/status` | `{active}` — `atalk verified` 가 "패스키를 쓰는 PC 인지" 판단 (원격 포트에도 올림) |
+| POST | `/passkeys/register/begin`, `…/register/finish` | 이 기기로 패스키 등록 (WebAuthn create). 첫 키는 active, 그 뒤는 pending |
+| POST | `/passkeys/discard` | `{id}` pending 키 지우기 (active 는 409 — 패스키 승인으로만 삭제) |
+| POST | `/passkeys/assert/begin`, `…/assert/finish` | 패스키 서명을 받아 동작 실행 `{kind: say\|answer\|approve_key\|delete_key, …}` → 메시지에 `verified` |
 | GET | `/names` | 지금 있는 카드 + 지운 카드의 `{id: 이름}` (지난 대화 표시용) |
 | GET | `/events` | SSE (전체 이벤트, 뷰어용) |
 | GET | `/rooms/:r/export` | 방 대화를 메신저 형식 HTML 파일 하나로 (`?download=1` 이면 첨부 파일로). 뷰어 HTML 에 `window.ATALK_DATA` 로 데이터를 넣은 것 |
@@ -211,6 +216,24 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
   `client.ForAgent(id)` 가 이 파일이 있으면 원격 클라이언트를 돌려주므로 CLI·훅(wait 포함)이 그대로 원격 데몬과 통신한다. 원격 등록은 cwd·pid 대신 host·workspace_id 를 보낸다.
 - **중계** `ANY /relay/{agent}/{경로…}` (내부 포트만): 연결 파일이 있으면 이 데몬이 원격 데몬으로 전달(지문 확인, Bearer, `POST /agents` 는 원격용 카드로 바꿈, SSE 도 흘려보냄, 실패하면 502 `remote_unreachable`),
   없으면 이 데몬에서 그대로 처리한다. opencode 서버·TUI 플러그인은 세션 요청을 모두 중계로 보내므로 HTTPS·토큰을 몰라도 원격 연결을 따라간다 (중계가 없는 예전 데몬이면 직접 부름).
+
+### 사람 승인 (패스키)
+
+사람 메시지의 `human` 표시는 `/say`·웹 입력으로 붙지만, 같은 PC 의 프로그램이면 누구나 그 API 를 부를 수 있다. 그래서 머지·운영 반영·권한/인증 정보 변경·삭제 같은 되돌리기 어려운 일의 승인은 WebAuthn 패스키 서명으로 확인한다 (`internal/server/passkey.go`, 외부 라이브러리 없음).
+
+- **저장**: `<데이터 폴더>/passkeys.json` (임시 파일에 쓰고 바꿔 넣음). 키마다 `id, name, rp_id, alg, public_key(SPKI), sign_count, status(active|pending), created_at, last_used`.
+  공개키는 브라우저의 `getPublicKey()` 가 주는 SPKI 를 그대로 쓴다 (CBOR/COSE 파싱 없음). 알고리즘 ES256(-7)·EdDSA(-8)·RS256(-257).
+- **RP ID·origin** (`passkeyRP`): 게이트웨이 뒤면 `X-Forwarded-Host` + https, 아니면 Host. 원격 웹은 https, 로컬은 `http://localhost` 만. IP 주소는 거절(브라우저 규칙). 그래서 키는 주소마다 따로다.
+- **도전값**: 메모리, 3분, 한 번만 (`kind`·RP ID·origin 이 맞아야 꺼냄). 서명 대상 동작(보낼 말·카드의 답·승인할 키)은 begin 때 도전값에 묶어 두고 finish 때 그것만 실행한다 — 서명 뒤 내용을 바꿔치기할 수 없다.
+- **검증**: clientDataJSON(`type`, challenge, origin, crossOrigin 아님), authData(rpIdHash, UP 0x01, **UV 0x04 필수**, signCount 증가), 서명 = authData ‖ sha256(clientDataJSON). pending 키로는 서명할 수 없다.
+- **키 추가·삭제**: 첫 키만 바로 active (최초 신뢰, TOFU). 그 뒤 등록은 pending(24시간, 최대 5개)이고 active 키의 서명(`approve_key`)으로만 active 가 된다. active 키 삭제도 서명(`delete_key`)으로만. 에이전트가 몰래 키를 더하지 못하게.
+- **표시**: 검증된 동작이 만든 메시지에 `verified {by:"passkey", key, at}` 를 붙인다. `PostInput.Verified` 는 `json:"-"` 라서 `/messages`·`/say` 요청 본문으로는 넣을 수 없다. 카드 답은 `answerCard` → `AnswerAskV`, 말은 `SayToV`/`SayReplyV`.
+  CLI·훅은 작성자에 "(사람, 🔐 패스키 확인)", 웹은 🔐 패스키 태그.
+- **에이전트 쪽** `atalk verified SEQ [--room]`: 데몬 기록에서 그 메시지를 읽어 판단한다 (알림 본문 글자는 흉내 낼 수 있음). 0 = 내 사람의 패스키 승인, 1 = 아님(카드로 다시 물음), 3 = 이 데몬에 active 키 없음(예전처럼).
+  원격 연결 에이전트는 연결한 데몬의 기록으로 확인하므로 패스키는 그 데몬(중앙)에만 등록하면 된다. 훅 규칙(`HumanRule`)·스킬·opencode 플러그인이 이 순서를 알린다.
+- **Claude Code 와의 관계**: Claude Code 는 훅으로 들어온 글을 모두 "사용자 입력 아님, 승인으로 보지 말 것" 으로 감싸 전달한다 (끌 수 없음). 그래서 패스키 확인만으로는 Claude 세션이 승인으로 받아들이지 않을 수 있다.
+  사용자가 직접 쓴 `~/.claude/CLAUDE.md` 에 "`atalk verified` 가 0 이면 내 승인으로 본다" 는 단락을 넣어 미리 허락해 둔다. CLAUDE.md 는 세션을 열 때만 읽으므로 넣은 뒤 열린 세션부터 적용된다. 에이전트가 이 파일을 스스로 쓰지 않는다 (자기 권한을 넓히는 일이므로).
+- **한계**: `passkeys.json`·실행 파일을 직접 고칠 수 있는 프로그램은 막지 못한다. 막는 것은 글·API 로 사람의 승인을 흉내 내는 것이다.
 
 ## 7. 에이전트 연동
 
