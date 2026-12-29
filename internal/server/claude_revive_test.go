@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"atalk/internal/core"
 )
 
 func TestWaitHookAlive(t *testing.T) {
@@ -15,13 +17,26 @@ func TestWaitHookAlive(t *testing.T) {
 	if waitHookAlive(id) {
 		t.Fatal("표식이 없으면 대기 중 아님")
 	}
-	_ = os.WriteFile(f, []byte("abc-"+strconv.Itoa(os.Getpid())), 0o644)
+	me := strconv.Itoa(os.Getpid())
+	_ = os.WriteFile(f, []byte("abc-"+me+"-"+core.ProcMark(os.Getpid())), 0o644)
 	if !waitHookAlive(id) {
-		t.Fatal("살아 있는 PID")
+		t.Fatal("살아 있는 PID, 같은 프로세스")
+	}
+	_ = os.WriteFile(f, []byte("abc-"+me+"-1"), 0o644)
+	if waitHookAlive(id) {
+		t.Fatal("PID 는 살아 있지만 다른 프로세스 (PID 재사용)")
+	}
+	_ = os.WriteFile(f, []byte("abc-"+me), 0o644)
+	if waitHookAlive(id) {
+		t.Fatal("예전 표식: PID 를 atalk 아닌 프로그램(테스트)이 씀")
 	}
 	_ = os.WriteFile(f, []byte("abc-999999999"), 0o644)
 	if waitHookAlive(id) {
 		t.Fatal("죽은 PID")
+	}
+	_ = os.WriteFile(f, []byte("ended-0"), 0o644)
+	if waitHookAlive(id) {
+		t.Fatal("끝난 대기")
 	}
 }
 

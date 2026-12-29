@@ -48,8 +48,14 @@ func Wait(kind string, stdin io.Reader, stderr io.Writer, maxWait time.Duration)
 	startRoom, known := "", false // 시작할 때 있던 방 (복구는 SessionStart 안내가 맡으므로, 그 뒤 새로 들어간 방만 알린다)
 	baseline := false             // 시작할 때 이미 있던 메시지·초대·신청은 Stop 훅이 처리하므로 그 뒤 새로 온 것만 깨운다
 	// 대기는 Claude 가 응답을 마칠 때마다(Stop) 새로 걸린다. 한 세션에 하나만 살아 있게, 새 대기가 시작되면 이전 대기는 끝난다.
-	gen := strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.Itoa(os.Getpid())
+	// 표식에 이 프로세스의 시작 표식도 적는다: 훅이 끝난 뒤 같은 PID 를 다른 프로그램이 쓰면 데몬이 "대기 중" 으로 착각해 되살리지 않았다
+	gen := strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.Itoa(os.Getpid()) + "-" + core.ProcMark(os.Getpid())
 	genFile := paths.WriteWaitMarks(id, gen)
+	defer func() { // 끝날 때 아직 내 표식이면 "끝남" 으로 바꿔 둔다 (데몬이 곧바로 되살리기를 판단하게)
+		if b, err := os.ReadFile(genFile); err == nil && string(b) == gen {
+			paths.WriteWaitMarks(id, "ended-0")
+		}
+	}()
 	var c *client.Client
 	connKey := ""
 	for deadline := time.Now().Add(maxWait); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
