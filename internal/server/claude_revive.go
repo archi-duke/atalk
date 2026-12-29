@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,19 +53,33 @@ func (r *claudeReviver) freshInvites(c *client.Client, id string) (out []core.Pe
 	return out
 }
 
-// waitHookAlive 는 이 세션의 메시지 대기 훅(atalk hook claude-code wait)이 살아 있는지. 대기 훅이 쓰는 표식 파일의 PID 로 본다.
-func waitHookAlive(id string) bool {
+// waitHookAlive 는 이 세션의 메시지 대기 훅(atalk hook claude-code wait)이 살아 있는지.
+func waitHookAlive(id string) bool { return waitHookPID(id) > 0 }
+
+// waitHookPID 는 살아 있는 대기 훅의 PID (없으면 0). 대기 훅이 쓰는 표식 파일의 PID 로 보되, 그 PID 를 이제 다른 프로그램이 쓰고 있으면 아니다:
+// 대기 훅은 12시간이면 끝나고 Windows 는 PID 를 금방 다시 쓴다 (Copilot 이 그 PID 를 받아 하루 넘게 되살리지 못한 일이 있었음).
+// 시작 표식이 있으면 그것으로, 없으면(예전 훅) 프로그램 이름이 atalk 인지로 가린다.
+func waitHookPID(id string) int {
 	for _, f := range paths.WaitMarks(id) {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			continue
 		}
-		s := strings.TrimSpace(string(b))
-		if pid, err := strconv.Atoi(s[strings.LastIndex(s, "-")+1:]); err == nil && pid > 0 && core.DefaultIsAlive(pid) {
-			return true
+		pid, mark := paths.ParseWaitMark(string(b))
+		if pid <= 0 || !core.DefaultIsAlive(pid) {
+			continue
+		}
+		if mark != "" {
+			if core.SameProc(pid, mark) {
+				return pid
+			}
+			continue
+		}
+		if n := strings.ToLower(procs.Name(pid)); n == "" || strings.Contains(n, "atalk") {
+			return pid
 		}
 	}
-	return false
+	return 0
 }
 
 // claudeTranscript 는 Claude Code 세션의 대화 기록 파일 (~/.claude/projects/*/<세션>.jsonl). 못 찾으면 "".

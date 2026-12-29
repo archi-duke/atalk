@@ -16,7 +16,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -456,16 +455,9 @@ func (s *Server) openCLI(id, prompt string) error {
 
 // killWaitHook 은 창을 닫은 세션의 메시지 대기 훅을 끝낸다 (헤드리스로 바꾸면 그 대기는 쓸모가 없음).
 func killWaitHook(id string) {
-	for _, f := range paths.WaitMarks(id) {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		str := strings.TrimSpace(string(b))
-		if pid, err := strconv.Atoi(str[strings.LastIndex(str, "-")+1:]); err == nil && pid > 0 && core.DefaultIsAlive(pid) {
-			if p, err := os.FindProcess(pid); err == nil {
-				_ = p.Kill()
-			}
+	if pid := waitHookPID(id); pid > 0 { // 그 PID 를 이제 다른 프로그램이 쓰면 죽이지 않는다
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
 		}
 	}
 	paths.WriteWaitMarks(id, "headless-0")
