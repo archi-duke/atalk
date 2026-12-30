@@ -392,6 +392,33 @@ func (s *Server) webLoginID(r *http.Request) *core.Login {
 	return ses.Login
 }
 
+// pageLogin 은 원격 웹 화면에 보일 로그인 정보 (이 PC 의 화면이면 nil).
+func (s *Server) pageLogin(r *http.Request) map[string]any {
+	if !isRemoteWeb(r) {
+		return nil
+	}
+	ck, err := r.Cookie(webCookie)
+	if err != nil {
+		return nil
+	}
+	ses, ok := s.webSession(ck.Value)
+	if !ok {
+		return nil
+	}
+	user, by := ses.User, "google"
+	if ses.User == codeUser {
+		user, by = "", "code"
+	} else if id, ok := strings.CutPrefix(ses.User, ssoPrefix); ok {
+		user, by = id, "sso"
+	}
+	c, sso := s.ssoFor(r)
+	out := map[string]any{"user": user, "by": by, "named": s.webLoginID(r) != nil} // named: 쓴 메시지에 SSO 아이디가 붙는지
+	if sso {
+		out["sso"] = c.Label()
+	}
+	return out
+}
+
 // loginOf 는 이 요청을 보낸 사람의 SSO 신원. 로그인한 원격 웹 화면이 아니면(로컬 화면·CLI·에이전트 토큰) nil.
 func loginOf(r *http.Request) *core.Login {
 	l, _ := r.Context().Value(loginKey{}).(*core.Login)
