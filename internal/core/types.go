@@ -123,6 +123,9 @@ type Room struct {
 	Persistent bool `json:"persistent,omitempty"`
 	// Icon 은 방 아이콘 (에이전트 Avatar 와 같은 형식). 없으면 제목 첫 글자
 	Icon string `json:"icon,omitempty"`
+	// Rules 는 도구 종류별 승인 규칙 (rules.go). 없는 종류는 기본 규칙.
+	Rules   map[string]string `json:"rules,omitempty"`
+	RulesAt string            `json:"rules_at,omitempty"`
 }
 
 var AgentMessageTypes = []string{"chat", "task", "result", "status"}
@@ -269,6 +272,8 @@ type RoomView struct {
 	Room
 	Members []RoomMember `json:"members"`
 	LastSeq int          `json:"last_seq"`
+	// Approvals 는 답을 기다리는 도구 승인 수 (rules.go)
+	Approvals int `json:"approvals,omitempty"`
 }
 
 type InboxMessage struct {

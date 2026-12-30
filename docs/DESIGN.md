@@ -183,7 +183,14 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | GET | `/passkeys/status` | `{active}` — `atalk verified` 가 "패스키를 쓰는 PC 인지" 판단 (원격 포트에도 올림) |
 | POST | `/passkeys/register/begin`, `…/register/finish` | 이 기기로 패스키 등록 (WebAuthn create). 첫 키는 active, 그 뒤는 pending |
 | POST | `/passkeys/discard` | `{id}` pending 키 지우기 (active 는 409 — 패스키 승인으로만 삭제) |
-| POST | `/passkeys/assert/begin`, `…/assert/finish` | 패스키 서명을 받아 동작 실행 `{kind: say\|answer\|approve_key\|delete_key, …}` → 메시지에 `verified` |
+| POST | `/passkeys/assert/begin`, `…/assert/finish` | 패스키 서명을 받아 동작 실행 `{kind: say\|answer\|approval\|approve_key\|delete_key, …}` → 메시지(승인)에 `verified` |
+| GET / PUT | `/rooms/:r/rules` ★ | 승인 규칙 `{rules: {종류: allow\|ask\|always_ask}, updated_at}` / 바꾸기 `{agent?, seq, rules}` 또는 `{…, copy_from}` |
+| POST | `/rooms/:r/approvals` ★ | 도구 승인 요청 `{agent, request_seq, tool, category, summary, fresh?, request_id?}` → `{approval}` (저장된 허용이면 바로 `allowed`) |
+| GET | `/rooms/:r/approvals/:id?wait=초` ★ | 결과. 답이 나거나 wait(최대 55초)가 지나면 돌려줌 |
+| POST | `/rooms/:r/approvals/:id/cancel` ★ | 요청한 에이전트가 거둠 |
+| GET | `/rooms/:r/approvals` | 화면용: 기다리는 승인(`mine` = 이 로그인이 답할 수 있음), 저장된 허용, 규칙을 바꾼 기록 |
+| POST | `/rooms/:r/approvals/:id/answer` | 지시한 사람의 답 `{allow, always}`. 로그인 세션의 SSO 신원이 맞아야 함 |
+| DELETE | `/rooms/:r/grants/:id` | 저장된 허용 취소 |
 | GET | `/names` | 지금 있는 카드 + 지운 카드의 `{id: 이름}` (지난 대화 표시용) |
 | GET | `/events` | SSE (전체 이벤트, 뷰어용) |
 | GET | `/rooms/:r/export` | 방 대화를 메신저 형식 HTML 파일 하나로 (`?download=1` 이면 첨부 파일로). 뷰어 HTML 에 `window.ATALK_DATA` 로 데이터를 넣은 것 |
@@ -227,6 +234,18 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - 가짜 code 를 받는 SSO(시험용 목)로 로그인하면 붙이지 않는다. SSO 주소를 바꾸면 예전 주소로 로그인한 세션의 신원은 더 붙지 않는다.
 - 읽는 쪽은 `issuer` 가 기대한 값인지와 `at` 이 얼마나 오래됐는지를 함께 본다: 웹 로그인은 30일이고 그동안 SSO 에 다시 묻지 않으므로 퇴사·정지가 바로 드러나지 않는다.
 - `verified` 와 별개다: `login` 은 누구인지, `verified` 는 등록된 패스키로 승인했는지. 데몬과 같은 계정으로 도는 프로그램이 설정·세션 파일을 고치는 것은 막지 못한다.
+
+### 방 승인 규칙과 도구 승인
+
+설계와 결정은 agent-platform `docs/design/room-rules.md` (M-A10~M-A12). ATalk 는 규칙 보관·카드·저장된 허용을 맡고(`core/rules.go`), 도구 호출을 실제로 막거나 묻는 판정은 플랫폼(커넥터)이 한다. 위 표의 ★ 는 원격 포트에도 열려 있다 (자기 방, 자기 승인만).
+
+- **종류** read·write·delete·permission·external·cost·unknown, **처리** allow / ask(묻고 저장) / always_ask. 새 방은 기본 규칙을 복사한다. 규칙이 없는 예전 방은 기본 규칙으로 본다.
+- **지시한 사람**은 요청에 적지 못하고, 데몬이 `request_seq` 메시지의 `login` 에서 정한다. `login` 이 없으면 409 `no_person`. 답은 같은 SSO(issuer)의 같은 아이디로 로그인한 원격 웹에서만 되므로, 같은 PC 의 에이전트나 구글 로그인으로는 답할 수 없다.
+- **저장된 허용**은 방 + 사람 + 에이전트 + 도구 + 종류로 맞춘다. 30일 뒤 없어지고, 그 종류를 always_ask 로 조이면 지운다. `fresh: true` 요청(tenant 의 묻기 규칙·보호 구역)은 저장된 허용을 쓰지 않고 "항상 허용"도 없다.
+- 규칙이 allow 인 종류로 요청이 와도 자동으로 허용하지 않고 카드를 띄운다 — 바로 할지는 플랫폼이 이미 판정한 뒤다.
+- 승인은 30분 뒤 만료. `request_id` 가 같으면 같은 승인을 돌려준다 (커넥터가 런에 다시 붙을 때 카드가 둘 뜨지 않게).
+- **규칙 바꾸기**: 조이기는 사람 화면에서, 또는 방장 에이전트가 자기 사용자의 메시지(`seq`)를 근거로. 풀기와 복사는 로그인한 원격 웹에서, 또는 방장이 패스키로 확인된 1시간 안의 지시로 (지시 하나에 한 번). 이 PC 의 요청은 사람인지 에이전트인지 가릴 수 없어, 패스키를 쓰는 PC 면 풀기를 받지 않는다. 바꾼 기록은 `rule_changes` 표와 방의 알림에 남는다.
+- 한계: 데몬은 패스키 지시의 뜻까지 읽지 않는다. 방장이 다른 일로 받은 패스키 지시를 근거로 풀 수 있으므로, 기록에 근거 메시지 번호를 남긴다.
 
 ### 사람 승인 (패스키)
 

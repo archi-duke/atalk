@@ -84,6 +84,13 @@
   /* 사용자 확인 필요 카드: 질문·선택지 또는 허가할 도구·명령. 아직 기다리는 중이면 tomato 테두리 */
   .askcard { border:2px solid var(--line); border-radius:12px; padding:8px 10px; background:var(--bg); min-width:220px; }
   .askcard.live { border-color:tomato; }
+  #apprs { display:flex; flex-direction:column; gap:8px; padding:0 14px; max-height:45vh; overflow:auto; }
+  #apprs:not(:empty) { padding-top:8px; padding-bottom:8px; }
+  #apprs .askcard { flex:none; }
+  #apprs pre { margin:4px 0; padding:6px 8px; max-height:160px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  #apprs .am { font-size:12px; color:var(--muted); }
+  #rulesDlg .gr { display:flex; align-items:center; gap:8px; font-size:12px; margin:6px 0; }
+  #rulesDlg .gr > span { flex:1; min-width:0; overflow-wrap:anywhere; }
   .askcard .ah { font-weight:700; font-size:12px; color:tomato; margin-bottom:4px; }
   .askcard:not(.live) .ah { color:var(--muted); }
   .askcard .aq { margin:4px 0 2px; }
@@ -489,6 +496,7 @@
           <button id="mIcon">아이콘 변경…</button>
           <button id="mInvite">에이전트 초대·신청…</button>
           <button id="mLimit">메시지 한도…</button>
+          <button id="mRules">승인 규칙…</button>
           <a id="export">내보내기 (HTML 파일)</a>
           <button id="mDelete" class="danger">방 삭제…</button>
         </div>
@@ -497,6 +505,7 @@
     <div class="members" id="members"></div>
     <div id="pins" hidden></div>
     <div id="msgs"><div class="empty">왼쪽에서 대화방을 고르세요.</div></div>
+    <div id="apprs" aria-live="polite"></div>
     <div class="typing" id="typing" aria-live="polite"></div>
     <div class="presence" id="presence"></div>
     <div class="targets" id="targets" hidden></div>
@@ -549,6 +558,21 @@
       </section>
     </div>
     <footer><span class="msg" id="cloneMsg" role="status"></span><button type="button" class="btn2" id="cloneCancel">취소</button><button type="submit" class="btn2 primary" id="cloneGo">복제해서 넣기</button></footer>
+  </form>
+</dialog>
+<dialog class="settings" id="rulesDlg" aria-labelledby="rulesTitle">
+  <form id="rulesForm">
+    <header><h2 id="rulesTitle">승인 규칙</h2><button type="button" class="x" id="rulesX" aria-label="닫기">×</button></header>
+    <div class="body">
+      <section>
+        <p class="note">이 방에서 시킨 일로 에이전트가 도구를 쓸 때, 종류마다 바로 할지 물을지 정합니다. 승인 규칙을 따르는 에이전트(ZeroOne 등)에만 쓰이고, 바꾸면 다음 일부터 따릅니다. 회사(tenant) 관리자가 막은 것은 여기서 풀 수 없습니다.</p>
+        <div id="rulesRows"></div>
+        <label class="f"><span>다른 방 규칙 가져오기</span><select id="rulesCopy"></select></label>
+      </section>
+      <section><h3>항상 허용한 것</h3><div id="rulesGrants"></div></section>
+      <section><h3>바꾼 기록</h3><div id="rulesLog"></div></section>
+    </div>
+    <footer><span class="msg" id="rulesMsg"></span><button type="button" class="btn2" id="rulesClose">닫기</button><button type="submit" class="btn2 primary">저장</button></footer>
   </form>
 </dialog>
 <dialog class="settings card-dlg" id="cardDlg" aria-labelledby="cardTitle">
@@ -1104,7 +1128,9 @@ function renderSide() {
     if (firstSeen || !(x.room_id in seenSeq) || viewing(x.room_id)) markSeen(x.room_id, x.last_seq || 0);
     const unseen = Math.max(0, (x.last_seq || 0) - (seenSeq[x.room_id] || 0));
     const asking = x.closed_at ? [] : x.members.filter((m) => m.state !== "away" && agents[m.agent]?.needs_input);
-    const badge = asking.length
+    const badge = x.approvals && !asking.length
+      ? '<span class="rbadge ask" title="기다리는 도구 승인 ' + x.approvals + '개">!</span>'
+      : asking.length
       ? '<span class="rbadge ask" title="사용자 확인 필요: ' + esc(asking.map((m) => m.name + " — " + agents[m.agent].needs_input).join(" / ")) + '">' + (unseen ? (unseen > 99 ? "99+" : unseen) : "!") + "</span>"
       : unseen ? '<span class="rbadge' + (p && p.type === "result" ? " done" : "") + '" title="확인하지 않은 메시지' + (p && p.type === "result" ? " (마지막은 작업 결과)" : "") + '">' + (unseen > 99 ? "99+" : unseen) + "</span>" : "";
     const working = !x.closed_at && x.members.some((m) => m.state !== "away" && (m.busy || bgFresh(agents[m.agent]).length)); // 백그라운드 작업을 기다리는 멤버도 일하는 중 (오래 멈춘 작업은 빼고)
@@ -1316,7 +1342,7 @@ async function loadChat(scroll, more) {
     chatCache.set(selected, chat);
   }
   renderChat(scroll);
-  if (!DATA) fillOlder();
+  if (!DATA) { fillOlder(); loadApprovals(); }
   if (!DATA && !document.hidden && chat.room.room_id === selected) { const before = seenSeq[selected] || 0; markSeen(selected, chat.room.last_seq); if ((seenSeq[selected] || 0) !== before) renderSide(); }
 }
 
@@ -1953,6 +1979,75 @@ $("#mLimit").onclick = async () => {
   try { await send("PATCH", "/rooms/" + encodeURIComponent(r.room_id), { max_messages: Number(v) }); loadChat(false); }
   catch (err) { alert("바꾸지 못함: " + (err.message || err)); }
 };
+// ───────── 도구 승인 (방 승인 규칙) ─────────
+// 지시한 사람에게만 뜨는 승인 카드. 누가 답할 수 있는지(mine)는 데몬이 로그인으로 정한다 (server/rules.go)
+const CATS = { read: "읽기·찾기", write: "만들기·고치기", delete: "지우기", permission: "권한 바꾸기", external: "밖으로 보내기", cost: "돈이 드는 일", unknown: "모르는 도구" };
+const RULES = { allow: "바로 함", ask: "묻고 “항상 허용” 저장", always_ask: "매번 물음" };
+let apprKey = "";
+async function loadApprovals() {
+  const rid = chat?.room.room_id;
+  const r = rid && chat.room.approvals ? await j("/rooms/" + encodeURIComponent(rid) + "/approvals").catch(() => null) : null;
+  if (chat?.room.room_id !== rid) return; // 읽는 동안 다른 방으로 옮김
+  const list = r?.ok ? r.pending : [];
+  const key = rid + "|" + list.map((a) => a.id + a.mine).join();
+  if (key === apprKey) return; // 누르는 중인 버튼이 다시 그려지지 않게
+  apprKey = key;
+  $("#apprs").innerHTML = list.map((a) => '<div class="askcard live" data-appr="' + esc(a.id) + '"><div class="ah">🙋 도구 승인 · ' + esc(CATS[a.category] || a.category) + "</div>" +
+    '<div class="aq"><b>' + esc(nameOf(a.agent)) + "</b> 가 <code>" + esc(a.tool) + "</code> 를 쓰려고 합니다</div>" + (a.summary ? "<pre>" + esc(a.summary) + "</pre>" : "") +
+    '<div class="am">#' + a.request_seq + " 를 시킨 " + esc(a.person.id) + " 의 승인 · " + esc(new Date(a.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })) + " 까지</div>" +
+    (a.mine ? '<div class="abtns"><button type="button" class="ok" data-ap="allow">허용</button>' + (a.can_always ? '<button type="button" data-ap="always">항상 허용 (30일)</button>' : "") + '<button type="button" data-ap="deny">거부</button></div>'
+      : '<div class="am">' + esc(a.person.id) + " 로 SSO 로그인한 원격 웹 화면에서만 답할 수 있습니다</div>") + "</div>").join("");
+}
+$("#apprs").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-ap]");
+  if (!b) return;
+  const card = b.closest("[data-appr]"), id = card.dataset.appr, rid = chat.room.room_id, allow = b.dataset.ap !== "deny", always = b.dataset.ap === "always";
+  const btns = card.querySelectorAll("button");
+  btns.forEach((x) => { x.disabled = true; });
+  try {
+    if (allow && pkUsable()) await pkAssert({ kind: "approval", room: rid, key: id, allow, always });
+    else await send("POST", "/rooms/" + encodeURIComponent(rid) + "/approvals/" + encodeURIComponent(id) + "/answer", { allow, always });
+    card.remove();
+  } catch (err) { btns.forEach((x) => { x.disabled = false; }); alert(pkErr(err)); }
+});
+let rulesRoom = "", rulesCur = {};
+async function loadRules() {
+  const p = "/rooms/" + encodeURIComponent(rulesRoom);
+  const [r, a] = await Promise.all([j(p + "/rules"), j(p + "/approvals")]);
+  if (!r.ok || !a.ok) throw new Error((r.error || a.error)?.message || "읽지 못함");
+  rulesCur = r.rules;
+  $("#rulesRows").innerHTML = Object.keys(CATS).map((k) => '<label class="f"><span>' + CATS[k] + '</span><select data-cat="' + k + '">' +
+    Object.keys(RULES).map((v) => '<option value="' + v + '"' + (r.rules[k] === v ? " selected" : "") + ">" + RULES[v] + "</option>").join("") + "</select></label>").join("");
+  $("#rulesCopy").innerHTML = '<option value="">고르지 않음</option>' + rooms.filter((x) => x.room_id !== rulesRoom).map((x) => '<option value="' + esc(x.room_id) + '">' + esc(x.title || x.room_id) + "</option>").join("");
+  $("#rulesGrants").innerHTML = a.grants.map((g) => '<div class="gr"><span><b>' + esc(nameOf(g.agent)) + "</b> · <code>" + esc(g.tool) + "</code> · " + esc(g.person_id) + " · " + esc(new Date(g.expires_at).toLocaleDateString()) + ' 까지</span><button type="button" class="btn2" data-grant="' + esc(g.id) + '">취소</button></div>').join("") || '<p class="note">없습니다.</p>';
+  $("#rulesLog").innerHTML = a.log.map((x) => '<div class="gr"><span>' + esc(new Date(x.ts).toLocaleString()) + " · " + esc(x.by) + " · " + Object.keys(x.to).map((k) => CATS[k] + ": " + RULES[x.from[k]] + " → " + RULES[x.to[k]]).join(", ") + (x.copy_from ? " (" + esc(x.copy_from) + " 방에서 복사)" : "") + "</span></div>").join("") || '<p class="note">바꾼 적이 없습니다.</p>';
+}
+$("#mRules").onclick = async () => {
+  $("#menu").hidden = true;
+  rulesRoom = chat.room.room_id;
+  $("#rulesTitle").textContent = "승인 규칙 — " + (chat.room.title || rulesRoom);
+  $("#rulesMsg").textContent = "";
+  try { await loadRules(); $("#rulesDlg").showModal(); } catch (err) { alert(String(err.message || err)); }
+};
+$("#rulesX").onclick = $("#rulesClose").onclick = () => $("#rulesDlg").close();
+$("#rulesCopy").onchange = () => { const on = !!$("#rulesCopy").value; $("#rulesRows").querySelectorAll("select").forEach((x) => { x.disabled = on; }); };
+$("#rulesForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const from = $("#rulesCopy").value, rules = {};
+  $("#rulesRows").querySelectorAll("select").forEach((x) => { if (x.value !== rulesCur[x.dataset.cat]) rules[x.dataset.cat] = x.value; });
+  if (!from && !Object.keys(rules).length) { $("#rulesMsg").textContent = "바꾼 것이 없습니다."; return; }
+  try {
+    await send("PUT", "/rooms/" + encodeURIComponent(rulesRoom) + "/rules", from ? { copy_from: from } : { rules });
+    await loadRules();
+    $("#rulesMsg").textContent = "저장했습니다.";
+  } catch (err) { $("#rulesMsg").textContent = String(err.message || err); }
+};
+$("#rulesGrants").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-grant]");
+  if (!b) return;
+  try { await send("DELETE", "/rooms/" + encodeURIComponent(rulesRoom) + "/grants/" + encodeURIComponent(b.dataset.grant)); await loadRules(); $("#rulesMsg").textContent = "취소했습니다."; }
+  catch (err) { $("#rulesMsg").textContent = String(err.message || err); }
+});
 $("#mDelete").onclick = async () => {
   $("#menu").hidden = true;
   const r = chat.room;
@@ -2522,6 +2617,17 @@ function onNewMessage(m) {
   }
 }
 
+// 도구 승인 요청 알림 (메시지가 아니라 방 이벤트로 온다)
+function onApproval(d) {
+  if (d?.action !== "approval" || d.status !== "pending") return;
+  const away = document.hidden || !document.hasFocus();
+  if (prefs.sound && (away || d.room !== selected)) beep();
+  if (prefs.notify && away && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    const n = new Notification((rooms.find((r) => r.room_id === d.room)?.title || d.room) + " · 도구 승인", { body: nameOf(d.agent) + ": " + d.tool, tag: "atalk-ap-" + d.id });
+    n.onclick = () => { window.focus(); openRoom(d.room); n.close(); };
+  }
+}
+
 // 데이터 폴더 고르기: 한 번 누르면 선택, 두 번 누르면 들어감. "이동" 을 눌러야 적용된다.
 let bCur = null; // 지금 열어 둔(목록을 보고 있는) 폴더
 const isAbsPath = (p) => /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\\\");
@@ -2670,6 +2776,7 @@ if (DATA) {
   ["message", "invite", "request", "membership", "log", "agent", "room", "config"].forEach((e) => es.addEventListener(e, refresh));
   es.addEventListener("config", () => loadAlias());
   es.addEventListener("agent", (e) => { try { onAgentEvent(JSON.parse(e.data)); } catch {} });
+  es.addEventListener("room", (e) => { try { onApproval(JSON.parse(e.data)); } catch {} });
   es.addEventListener("doing", (e) => { try { const d = JSON.parse(e.data); noteDoing(d.agent, d.doing); } catch {} });
   es.addEventListener("message", (e) => { try { onNewMessage(JSON.parse(e.data)); } catch {} });
   const cfgReady = loadAlias(); // 보기 단위(PAGE)를 알고 나서 방을 연다

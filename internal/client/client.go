@@ -681,6 +681,19 @@ func (c *Client) PasskeyStatus() (int, error) {
 	return r.Active, err
 }
 
+// Rules 는 방의 승인 규칙. SetRules 는 방장 에이전트가 자기 사용자의 지시(seq)로 바꾼다 (copyFrom 이면 그 방 규칙 복사).
+func (c *Client) Rules(room string) (core.RulesView, error) {
+	var v core.RulesView
+	err := c.call("GET", "/rooms/"+esc(room)+"/rules", nil, &v, 0)
+	return v, err
+}
+
+func (c *Client) SetRules(agent, room string, seq int, rules map[string]string, copyFrom string) (core.RulesView, error) {
+	var v core.RulesView
+	err := c.call("PUT", "/rooms/"+esc(room)+"/rules", map[string]any{"agent": agent, "seq": seq, "rules": rules, "copy_from": copyFrom}, &v, 0)
+	return v, err
+}
+
 // SendHuman 은 사람이 직접 입력한 말을 agent 가 있는 방에 올린다. 앞쪽 @이름 은 받는 대상(이름 또는 id).
 func (c *Client) SendHuman(agent, text string) (core.Message, error) {
 	room, err := c.MyRoom(agent)

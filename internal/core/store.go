@@ -16,6 +16,8 @@ import (
 )
 
 type Store interface {
+	RulesStore // 방 승인 규칙 (store_rules.go)
+
 	Load() (*snapshot, error)
 	Commit() error
 	Rollback()
@@ -92,7 +94,7 @@ func openSQLite(path string) (*sqliteStore, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // 데몬 하나가 직렬로 쓴다 (코어 잠금과 같음)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + rulesSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -407,6 +409,7 @@ func (s *sqliteStore) TrashRoom(r *Room, at string) int64 {
 	s.exec("DELETE FROM cursors WHERE room = ?", r.RoomID)
 	s.exec("DELETE FROM summaries WHERE room = ?", r.RoomID) // 같은 이름으로 다시 만든 방에 옛 요약이 붙지 않게
 	s.exec("DELETE FROM rooms WHERE id = ?", r.RoomID)
+	s.dropRules(r.RoomID)
 	return id
 }
 

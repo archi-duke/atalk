@@ -531,6 +531,12 @@ func (s *Server) remoteHandler() http.Handler {
 	pass("POST /rooms/{r}/messages", rule{actor: true, mine: true})
 	pass("GET /rooms/{r}/logs", rule{mine: true})
 	pass("POST /rooms/{r}/logs", rule{actor: true, mine: true})
+	// 승인 규칙 (rules.go): 답하기·목록은 사람의 화면에서만
+	pass("GET /rooms/{r}/rules", rule{mine: true})
+	pass("PUT /rooms/{r}/rules", rule{actor: true, mine: true})
+	pass("POST /rooms/{r}/approvals", rule{actor: true, mine: true})
+	pass("GET /rooms/{r}/approvals/{id}", rule{mine: true, open: true})
+	pass("POST /rooms/{r}/approvals/{id}/cancel", rule{actor: true, mine: true})
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, &core.Error{Status: 404, Code: "no_route", Message: "원격 포트에서 쓸 수 없는 경로: " + r.Method + " " + r.URL.Path})

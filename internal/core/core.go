@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -530,6 +531,8 @@ func (c *Atalk) roomView(room *Room) RoomView {
 	v := RoomView{Room: *room, Members: []RoomMember{}, LastSeq: c.lastSeq[room.RoomID]}
 	v.Invites = slices.Clone(room.Invites)
 	v.Requests = slices.Clone(room.Requests)
+	v.Rules = maps.Clone(room.Rules)
+	v.Approvals = c.st.PendingApprovals(room.RoomID, c.ts())
 	for _, e := range c.membersOf(room.RoomID) {
 		v.Members = append(v.Members, RoomMember{Agent: e.agent, Name: c.nameOf(e.agent), Role: e.m.Role, State: e.m.State, Cursor: c.cursors[room.RoomID][e.agent], Busy: c.isBusy(e.agent)})
 	}
@@ -1412,7 +1415,7 @@ func (c *Atalk) CreateRoomWith(agent, roomID, title, description string, maxMess
 		}
 		room := &Room{
 			RoomID: roomID, Title: title, Description: description, CreatedAt: c.ts(),
-			Invites: []Invite{}, Requests: []JoinRequest{}, Policy: Policy{MaxMessages: maxMessages},
+			Invites: []Invite{}, Requests: []JoinRequest{}, Policy: Policy{MaxMessages: maxMessages}, Rules: DefaultRules(),
 		}
 		if agent != "" {
 			room.Owner = ptr(agent)
@@ -2458,6 +2461,7 @@ func (c *Atalk) Sweep() error {
 			}
 		}
 		c.sweepOffline(now)
+		c.sweepApprovals(now)
 		if now.Sub(c.trashSwept) > time.Hour {
 			c.trashSwept = now
 			days := 30
