@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func gwCard(sid, name string) RegisterInput {
 	return RegisterInput{Kind: "agentd", SessionID: sid, Name: s(name), Host: &Host{ID: "server", Name: "서버", OS: "linux"}, WorkspaceID: "ws1"}
@@ -128,4 +131,57 @@ func TestGateway(t *testing.T) {
 		t.Fatal("끊기")
 	}
 	wantCode(t, c.RevokeGateway("hub"), "not_connected")
+}
+
+// 커넥터를 다시 띄우면 방용 카드를 초대 없이 같은 session_id 로 다시 등록해 돌아온다.
+// id 는 session_id 로 정해지므로 카드가 지워졌어도 같은 id 가 온다 — 돌아왔는지는 응답의 room 으로 본다.
+func TestGatewayRoomCardReturns(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	lead := ok(c.Register(RegisterInput{Kind: "claude-code", SessionID: "lead", Pid: i(100)})).Agent.ID
+	ok(c.CreateRoom(lead, "r1", "", 0))
+	ok(c.PairGateway("hub"))
+	base := ok(c.GatewayRegister("hub", gwCard("zero", "ZeroOne"), nil)).Agent.ID
+	ok(c.Invite("", "r1", base))
+	card := gwCard("z-r1", "ZeroOne")
+	id := ok(c.GatewayRegister("hub", card, &GatewayInvite{Agent: base, Room: "r1"})).Agent.ID
+	back := func(when string) {
+		t.Helper()
+		res := ok(c.GatewayRegister("hub", card, nil))
+		v := ok(c.GetAgent(id))
+		if res.Created || res.Agent.ID != id || v.Room == nil || *v.Room != "r1" || v.Status != "in_room" || v.CloneOf != base || v.CloneRoom != "r1" {
+			t.Fatalf("%s: created=%v %+v", when, res.Created, v)
+		}
+	}
+	check(t, c.MarkAway(id, "connector_stop"))
+	if v := ok(c.GetAgent(id)); v.Status != "away" {
+		t.Fatalf("자리 비움: %s", v.Status)
+	}
+	back("자리 비움에서 복귀")
+	ms := ok(c.ReadMessages("r1", 0, 100))
+	if b := ms[len(ms)-1].Body; b != "ZeroOne 복귀" {
+		t.Fatalf("복귀 줄: %q", b)
+	}
+	back("이미 방에 있을 때")
+	// 유예가 지나 자동 퇴장 → last_room 이 남고, 다시 등록하면 그 방으로
+	check(t, c.MarkAway(id, "connector_stop"))
+	e.clock = e.clock.Add(2 * time.Minute)
+	check(t, c.Sweep())
+	if v := ok(c.GetAgent(id)); v.Room != nil || v.LastRoom != "r1" {
+		t.Fatalf("자동 퇴장: room=%v last_room=%q", v.Room, v.LastRoom)
+	}
+	back("자동 퇴장 뒤")
+	// 직접 나갔으면 last_room 이 비고, 다시 등록해도 방에 들어가지 않는다
+	check(t, c.Leave(id, "내보냄"))
+	if v := ok(c.GetAgent(id)); v.LastRoom != "" {
+		t.Fatalf("나감: last_room=%q", v.LastRoom)
+	}
+	if res := ok(c.GatewayRegister("hub", card, nil)); res.Agent.Room != nil {
+		t.Fatal("나간 방으로는 돌아가지 않음")
+	}
+	// 카드를 내린 뒤 → 같은 id 의 새 카드, 방에는 없음
+	check(t, c.GatewayRemove("hub", id))
+	if res := ok(c.GatewayRegister("hub", card, nil)); !res.Created || res.Agent.ID != id || res.Agent.Room != nil {
+		t.Fatalf("내린 카드: created=%v %+v", res.Created, res.Agent)
+	}
 }
