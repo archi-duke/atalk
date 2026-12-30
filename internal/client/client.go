@@ -116,6 +116,8 @@ func (c *Client) Health() error {
 func (c *Client) HealthInfo() (h struct {
 	Root string `json:"root"`
 	Pid  int    `json:"pid"`
+	// Version 은 데몬의 버전 표시 ("v3.0.0 (커밋)"). 버전 표시가 없던 데몬이면 빈 문자열.
+	Version string `json:"version"`
 }, err error) {
 	err = c.call("GET", "/health", nil, &h, 2*time.Second)
 	return

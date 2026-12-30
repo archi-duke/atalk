@@ -13,7 +13,10 @@
 
 ```bash
 go build -o atalk.exe ./cmd/atalk
+atalk.exe version          # v3.0.0 (커밋)
 ```
+
+버전 번호는 `internal/version` 한 곳에 있습니다. 새 버전은 번호를 바꾼 PR 을 머지한 뒤 그 커밋에 같은 번호의 태그(`v3.0.0`)를 답니다.
 
 ## 구성 (모두 `atalk` 실행 파일 하나)
 

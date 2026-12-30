@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"atalk/internal/core"
+	"atalk/internal/version"
 )
 
 //go:embed viewer.html
@@ -233,7 +234,7 @@ func (s *Server) routes() http.Handler {
 
 	// ── 디스커버리 ──
 	h("GET /health", func(w http.ResponseWriter, r *http.Request) (any, error) {
-		return map[string]any{"root": c.Root, "pid": os.Getpid(), "machine": c.Machine()}, nil
+		return map[string]any{"root": c.Root, "pid": os.Getpid(), "machine": c.Machine(), "version": version.String()}, nil
 	})
 	h("GET /agents", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		a, err := c.ListAgents(r.URL.Query().Get("status"), r.URL.Query().Get("kind"))

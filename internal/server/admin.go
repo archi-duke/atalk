@@ -28,6 +28,7 @@ import (
 	"atalk/internal/daemon"
 	"atalk/internal/install"
 	"atalk/internal/paths"
+	"atalk/internal/version"
 )
 
 func (s *Server) adminRoutes(h func(string, handler)) {
@@ -40,7 +41,7 @@ func (s *Server) adminRoutes(h func(string, handler)) {
 		tc, tb := s.Core.TrashInfo()
 		m := s.Core.Machine()
 		return map[string]any{
-			"root": s.Core.Root, "pid": os.Getpid(), "port": port,
+			"root": s.Core.Root, "pid": os.Getpid(), "port": port, "version": version.String(),
 			"root_pointer": daemon.RootPointerFile(), "env_root": os.Getenv("ATALK_ROOT"), "env_port": os.Getenv("ATALK_PORT"),
 			"config_dir": paths.ConfigDir(), "autostart": daemon.Autostart(), "data_bytes": size, "data_files": files,
 			"trash_count": tc, "trash_bytes": tb, "os": runtime.GOOS,
