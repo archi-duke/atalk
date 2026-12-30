@@ -61,7 +61,8 @@ const help = `atalk — 에이전트 대화방
   atalk create ROOM [--title T] [--desc 목적]          방 만들기 (에이전트면 내가 방장·기존 방에서 자동 퇴장, 터미널이면 방장 없는 방)
   atalk desc ROOM 설명                                방 설명(목적) 바꾸기
   atalk title ROOM 제목                               방 제목 바꾸기
-  atalk delete ROOM --yes                             방 삭제 (멤버는 모두 나오고, 대화 기록은 <root>/trash/ 로 옮겨짐)
+  atalk delete ROOM --yes                             방 삭제 (멤버는 모두 나오고, 방과 대화 기록은 휴지통으로)
+  atalk trash [restore N]                             휴지통(지운 방) 목록 / N 번 방 되살리기 (지운 방의 ID 는 새 방에 다시 쓰지 않음)
   atalk invite AGENT [--room ROOM]                    (방장) 내 방으로 초대 / --room 이면 사람으로 그 방에 초대
   atalk spawn claude|codex|opencode [--cwd DIR] [--name N] [--room ROOM|-] [--headless] TEXT|-   협업할 새 세션을 새 창에서 열기 (내가 띄운 것으로 기록, 내 방에 들어옴. --headless: 창 없이, Claude Code 만)
   atalk ask "질문" [--options "A|B|C"]   사람에게 판단을 묻기 (대화방 질문 카드, 답은 사람 메시지로 옴)
@@ -853,11 +854,33 @@ func main() {
 	case "delete":
 		room := at.arg(0, "ROOM")
 		if !a.has("yes") {
-			fail("confirm", "방을 지우면 멤버가 모두 나옵니다. 대화 기록은 데이터 폴더의 trash/ 로 옮겨집니다. 진행하려면 --yes 를 붙이세요")
+			fail("confirm", "방을 지우면 멤버가 모두 나옵니다. 방과 대화 기록은 휴지통으로 갑니다 (atalk trash restore 로 되살리기). 진행하려면 --yes 를 붙이세요")
 		}
 		trash, err := c.DeleteRoom(room)
 		check(err)
-		out(map[string]string{"trash": trash}, fmt.Sprintf("%s 방 삭제. 대화 기록: %s", room, trash))
+		out(map[string]string{"trash": trash}, fmt.Sprintf("%s 방 삭제 → %s (atalk trash 로 보고 restore 로 되살림)", room, trash))
+
+	case "trash":
+		if len(at.pos) > 0 && at.pos[0] == "restore" {
+			n, err := strconv.ParseInt(at.arg(1, "N"), 10, 64)
+			if err != nil {
+				fail("bad_id", "휴지통 번호 N 은 숫자 (atalk trash 로 확인)")
+			}
+			r, err := c.RestoreRoom(n)
+			check(err)
+			out(r, fmt.Sprintf("휴지통 #%d → %s 방 복원 (%q, 메시지 %d, 방장 없음 — 처음 들어오는 에이전트가 방장)", n, r.RoomID, r.Title, r.LastSeq))
+			break
+		}
+		list, err := c.TrashList()
+		check(err)
+		lines := []string{}
+		for _, e := range list {
+			lines = append(lines, fmt.Sprintf("#%d  %s  %q  메시지 %d  지움 %s", e.ID, e.RoomID, e.Title, e.Messages, e.DeletedAt))
+		}
+		if len(lines) == 0 {
+			lines = append(lines, "(휴지통 비어 있음)")
+		}
+		out(list, strings.Join(lines, "\n"))
 
 	case "invite":
 		// --room 을 주면 사람(관리자)으로, 아니면 내 방의 방장으로 초대

@@ -234,10 +234,12 @@ func TestRoomRules(t *testing.T) {
 	a, err = ask("write", nil)
 	must(a, err, ApprovalPending)
 
-	// 방을 지우고 같은 이름으로 다시 만들면 옛 승인·기록이 없다
+	// 지운 방의 ID 는 다시 못 쓰고, 휴지통에서 되살린 방에도 옛 승인·기록이 없다
 	_, err = c.DeleteRoom("r")
 	wantCode(t, err, "")
 	_, err = c.CreateRoom(owner, "r", "방", 0)
+	wantCode(t, err, "room_id_used")
+	_, err = c.RestoreRoom(c.TrashList()[0].ID)
 	wantCode(t, err, "")
 	if ap, _ := c.RoomApprovals("r"); len(ap.Pending)+len(ap.Grants)+len(ap.Log) != 0 {
 		t.Fatalf("옛 승인이 남음: %+v", ap)

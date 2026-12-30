@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Error 는 HTTP 상태 코드와 오류 코드를 가진 도메인 오류.
@@ -609,11 +610,16 @@ func (c *Atalk) markClone(cur *AgentCard, p pendingSpawn) {
 }
 
 // CloneFor 는 origin 에이전트의 room 방별 세션 (가장 최근 것). 이어받혀 물러난 세션은 빼고.
+// 그 방이 만들어지기 전에 생긴 세션(같은 ID 를 쓰던 예전 방의 것)은 다시 쓰지 않는다.
 func (c *Atalk) CloneFor(origin, room string) (v AgentView, ok bool) {
 	_ = c.guard(func() error {
+		since := ""
+		if r, ok := c.rooms[room]; ok {
+			since = r.CreatedAt
+		}
 		var best *AgentCard
 		for _, a := range c.agents {
-			if a.CloneOf == origin && a.CloneRoom == room && a.RetiredBy == nil && (best == nil || a.UpdatedAt > best.UpdatedAt) {
+			if a.CloneOf == origin && a.CloneRoom == room && a.RetiredBy == nil && a.RegisteredAt >= since && (best == nil || a.UpdatedAt > best.UpdatedAt) {
 				best = a
 			}
 		}
@@ -1407,11 +1413,17 @@ func (c *Atalk) CreateRoomWith(agent, roomID, title, description string, maxMess
 				return err
 			}
 		}
+		if roomID == "" { // ID 를 정하지 않으면 제목에서 만든다. 예전에 쓴 ID 는 피한다
+			roomID = c.freeRoomID(RoomSlug(title))
+		}
 		if !IsValidRoomID(roomID) {
 			return bad("invalid_room_id", "방 ID 는 문자/숫자/-/_ 로 된 1~64자여야 함")
 		}
 		if _, ok := c.rooms[roomID]; ok {
 			return conflict("room_exists", "이미 있는 방: %s", roomID)
+		}
+		if c.roomIDUsed(roomID) { // 지운 방의 ID 를 다시 쓰면 예전 방과 섞인다 (방별 세션 등)
+			return conflict("room_id_used", "예전에 지운 방이 쓰던 ID: %s — 휴지통에서 그 방을 복원하거나 다른 ID 를 쓰세요 (예: %s)", roomID, c.freeRoomID(roomID))
 		}
 		if title == "" {
 			title = roomID
@@ -1497,6 +1509,110 @@ func (c *Atalk) SetRoomLimit(r string, n int) (v RoomView, err error) {
 			c.systemMessage(r, fmt.Sprintf("메시지 한도 변경: %d", n), false)
 			c.emit(Event{Type: "room", Data: map[string]any{"room": r, "action": "limit", "max_messages": n}})
 		}
+		v = c.roomView(room)
+		return nil
+	})
+	return
+}
+
+// RoomSlug 는 제목으로 방 ID 를 만든다 (화면의 자동 ID 와 같은 규칙): 공백은 -, 문자·숫자·-·_ 만, 64자까지.
+func RoomSlug(title string) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range strings.Join(strings.Fields(title), "-") {
+		if n >= 64 {
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsNumber(r) || r == '-' || r == '_' {
+			b.WriteRune(r)
+			n++
+		}
+	}
+	return b.String()
+}
+
+// roomIDUsed: 휴지통의 지운 방이나 남아 있는 방별 세션이 그 ID 를 쓰고 있는가 (살아 있는 방은 따로 확인).
+func (c *Atalk) roomIDUsed(id string) bool {
+	if c.st.TrashHas(id) {
+		return true
+	}
+	for _, a := range c.agents {
+		if a.CloneRoom == id && a.RetiredBy == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// freeRoomID 는 base 가 비어 있으면 base, 아니면 base-2, base-3 … 중 처음 비어 있는 ID.
+// 살아 있는 방, 휴지통의 방, 방별 세션이 쓰는 ID 는 모두 피한다 — 새 방은 예전 방과 상관없게.
+func (c *Atalk) freeRoomID(base string) string {
+	if !IsValidRoomID(base) {
+		base = "room"
+	}
+	free := func(id string) bool { _, live := c.rooms[id]; return !live && IsValidRoomID(id) && !c.roomIDUsed(id) }
+	if free(base) {
+		return base
+	}
+	for i := 2; ; i++ {
+		suf := fmt.Sprintf("-%d", i)
+		b := []rune(base)
+		if len(b)+len(suf) > 64 {
+			b = b[:64-len(suf)]
+		}
+		if id := string(b) + suf; free(id) {
+			return id
+		}
+	}
+}
+
+// TrashList 는 휴지통의 지운 방 목록 (최근에 지운 것부터).
+func (c *Atalk) TrashList() (list []TrashEntry) {
+	_ = c.guard(func() error { list = c.st.TrashList(); return nil })
+	return
+}
+
+// RestoreRoom 은 휴지통의 방(id)을 되살린다. 원래 ID 를 다른 방이 쓰고 있으면 비어 있는 새 ID(…-2)로.
+// 멤버는 돌아오지 않는다: 방장 없는 방(사람이 만든 방처럼)으로 살아나고, 처음 들어오는 에이전트가 방장이 된다.
+// 방 생성 시각은 그대로라 그 방의 예전 방별 세션은 다시 초대할 때 이어서 쓴다.
+func (c *Atalk) RestoreRoom(id int64) (v RoomView, err error) {
+	err = c.guard(func() error {
+		var entry *TrashEntry
+		for _, e := range c.st.TrashList() {
+			if e.ID == id {
+				entry = &e
+				break
+			}
+		}
+		if entry == nil {
+			return notFound("trash_not_found", "휴지통에 없음: #%d", id)
+		}
+		rid := entry.RoomID
+		if _, live := c.rooms[rid]; live || !IsValidRoomID(rid) {
+			rid = c.freeRoomID(rid)
+		}
+		room, last, err := c.st.RestoreTrash(id, rid)
+		if err != nil {
+			return err
+		}
+		room.Owner, room.Persistent, room.ClosedAt = nil, true, nil
+		room.Invites, room.Requests = []Invite{}, []JoinRequest{}
+		if room.Rules == nil {
+			room.Rules = DefaultRules()
+		}
+		normalizeRoom(room)
+		c.rooms[rid] = room
+		c.lastSeq[rid] = last
+		c.cursors[rid] = map[string]int{}
+		c.saveRoom(room)
+		c.saveCursors(rid)
+		note := "휴지통에서 복원"
+		if rid != entry.RoomID {
+			note += " (원래 ID " + entry.RoomID + " 를 다른 방이 써서 " + rid + " 로)"
+		}
+		c.systemMessage(rid, c.humanOf("")+"(사람) 이 방을 "+note+" — 처음 들어오는 에이전트가 방장이 됩니다", false)
+		c.logMembership(MembershipEvent{TS: c.ts(), Agent: "-", Room: rid, Event: "restore", Detail: fmt.Sprintf("휴지통 #%d", id)})
+		c.emit(Event{Type: "room", Data: map[string]any{"room": rid, "action": "create"}})
 		v = c.roomView(room)
 		return nil
 	})

@@ -631,12 +631,67 @@ func TestRoomRenameDelete(t *testing.T) {
 	}
 	_, err = c.GetRoom("x")
 	nok(t, err, "x")
-	// 같은 ID 로 다시 만들 수 있고, 재시작해도 지운 방은 다시 나타나지 않는다
-	ok(c.CreateRoom(b, "x", "", 0))
-	c2 := e.core()
-	if r := ok(c2.GetRoom("x")); *r.Owner != b || len(r.Members) != 1 {
-		t.Fatalf("재생성/재시작: %+v", r)
+	// 지운 방의 ID 는 다시 쓰지 않는다: 그대로 쓰면 거절, ID 없이(제목만) 만들면 새 ID
+	_, err = c.CreateRoom(b, "x", "", 0)
+	nok(t, err, "x-2")
+	nr := ok(c.CreateRoomWith(b, "", "x", "", 0))
+	if nr.RoomID != "x-2" {
+		t.Fatalf("새 ID: %q", nr.RoomID)
 	}
+	if ms := ok(c.ReadMessages("x-2", 0, 1000)); len(ms) != 1 { // 방장 입장 안내만
+		t.Fatalf("새 방에 예전 메시지: %+v", ms)
+	}
+	// 재시작해도 지운 방은 다시 나타나지 않고, 휴지통에서 되살릴 수 있다
+	c2 := e.core()
+	if _, err := c2.GetRoom("x"); err == nil {
+		t.Fatal("지운 방이 다시 나타남")
+	}
+	list := c2.TrashList()
+	if len(list) != 1 || list[0].RoomID != "x" || list[0].Title != "새 제목" || list[0].Messages == 0 {
+		t.Fatalf("휴지통 목록: %+v", list)
+	}
+	r := ok(c2.RestoreRoom(list[0].ID))
+	if r.RoomID != "x" || r.Owner != nil || len(r.Members) != 0 || r.Title != "새 제목" {
+		t.Fatalf("복원: %+v", r)
+	}
+	if n, _ := c2.TrashInfo(); n != 0 {
+		t.Fatalf("복원 뒤 휴지통: %d", n)
+	}
+	if ms := ok(c2.ReadMessages("x", 0, 1000)); len(ms) < 3 || ms[len(ms)-1].Seq != r.LastSeq {
+		t.Fatalf("복원된 메시지: %d개, last %d", len(ms), r.LastSeq)
+	}
+	_, err = c2.RestoreRoom(list[0].ID)
+	nok(t, err, "휴지통에 없음")
+	// 원래 ID 를 살아 있는 방이 쓰면 비어 있는 새 ID 로 되살린다
+	ok(c2.DeleteRoom("x"))
+	c2.rooms["x"] = &Room{RoomID: "x", Title: "가짜", CreatedAt: c2.ts(), Invites: []Invite{}, Requests: []JoinRequest{}} // 예전 데이터(같은 ID 재사용) 흉내
+	if r := ok(c2.RestoreRoom(c2.TrashList()[0].ID)); r.RoomID != "x-3" {
+		t.Fatalf("겹치는 ID 복원: %q", r.RoomID)
+	}
+	if ms := ok(c2.ReadMessages("x-3", 0, 1000)); len(ms) == 0 || ms[0].Room != "x-3" {
+		t.Fatalf("다른 ID 로 복원한 메시지: %+v", ms)
+	}
+}
+
+func TestCloneForNewRoomWithOldID(t *testing.T) {
+	e := newEnv(t)
+	c := e.core()
+	a, b, _ := setup(t, c)
+	e.clock = e.clock.Add(time.Minute)
+	ok(c.CreateRoom(a, "y", "", 0))
+	c.agents[b].CloneOf, c.agents[b].CloneRoom = a, "y" // b 는 a 의 y 방별 세션 (방보다 먼저 등록)
+	if _, found := c.CloneFor(a, "y"); found {
+		t.Fatal("방이 만들어지기 전에 생긴 세션을 다시 씀")
+	}
+	c.rooms["y"].CreatedAt = "2000-01-01T00:00:00.000Z"
+	if v, found := c.CloneFor(a, "y"); !found || v.ID != b {
+		t.Fatal("그 방의 방별 세션을 찾지 못함")
+	}
+	// 방별 세션이 쓰던 ID 는 휴지통이 비어도 새 방에 다시 쓰지 않는다
+	ok(c.DeleteRoom("y"))
+	ok(c.EmptyTrash(0))
+	_, err := c.CreateRoom(a, "y", "", 0)
+	nok(t, err, "y-2")
 }
 
 func TestOfflinePrune(t *testing.T) {

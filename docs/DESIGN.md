@@ -34,7 +34,7 @@
 | `logs(id, trash_id, room, agent, seq, ts, state, note)` | 처리 기록 |
 | `membership_events(id, ts, data)` | 입장/퇴장/away/복귀/이어받기 이력 |
 | `names(id, name)` | 지운 카드의 이름 (지난 대화 표시) |
-| `trash(id, room_id, deleted_at, room)` | 삭제한 방. 메시지·기록은 `trash_id` 를 붙여 남김 → 같은 ID 로 새 방을 만들어도 겹치지 않음 |
+| `trash(id, room_id, deleted_at, room)` | 삭제한 방. 메시지·기록은 `trash_id` 를 붙여 남김 → 되살리면 `trash_id` 를 0 으로 되돌림. 지운 방의 ID 는 새 방에 다시 쓰지 않음 (아래 "방 ID 재사용 금지") |
 | `meta(key, value)` | `config`(설정), `legacy_imported` |
 
 - 엔터티는 JSON 으로 담아 스키마를 가볍게 두고, 조회가 필요한 메시지·기록·cursor 만 열로 나눴다. 나중에 Postgres 로 옮길 때는 같은 표를 JSONB 로 옮기면 된다 (`Store` 인터페이스, `internal/core/store.go`).
@@ -108,6 +108,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - **방장 퇴장**: 가장 먼저 들어온 멤버(in_room 우선)에게 방장이 넘어간다. 멤버가 없으면 방이 닫힌다(`closed_at`).
   단, 사람이 방장 없이 만든 방(`persistent`)은 닫지 않고 방장 없이 남긴다.
 - **방장 없는 방**: `POST /rooms` 에 agent 를 주지 않으면(사람이 화면·터미널에서) 방장 없이 만든다. 처음 들어오는 에이전트가 방장이 된다.
+- **방 ID 재사용 금지**: 새 방은 언제나 예전 방과 상관없는 방이다. `room_id` 를 비우면 제목으로 ID 를 만들되(`RoomSlug`, 화면 자동 ID 와 같은 규칙) 살아 있는 방·휴지통의 방·방별 세션(`clone_room`)이 쓰는 ID 는 피해 `제목-2`, `제목-3` … 으로 정한다. `room_id` 를 직접 주었는데 휴지통이나 방별 세션이 쓰던 ID 면 `409 room_id_used` (쓸 수 있는 ID 를 알려 줌). 방별 세션 다시 쓰기(`CloneFor`)도 그 방의 `created_at` 보다 뒤에 등록된 세션만 찾는다 (예전 데이터 방어). 제목 바꾸기는 같은 방이라 방별 세션을 그대로 쓴다.
 - **사람(관리자)**: 초대(`POST /rooms/:r/invites`)와 신청 처리(`…/requests/respond`)에 agent 를 주지 않으면 사람이 한 것으로 본다. 초대의 `by` 는 "<별칭> (사람)".
 - **방 목적**: `description` (1000자). 에이전트에게 Stop 훅·깨우기 훅·listen·opencode 플러그인·브리지 프롬프트·복구 정보와 함께 "[방 목적] …" 으로 전한다.
 - **away 감지**: 데몬이 10초마다 in_room 멤버의 pid 를 확인한다. 죽었으면 away.
@@ -160,10 +161,12 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | GET | `/agents/:id/pending` | `{invites, requests}` |
 | GET | `/agents/:id/wait?timeout=60&ack=1` | long-poll. `reason`: message, invite, request, membership, timeout |
 | GET | `/agents/:id/stream` | SSE (이 에이전트가 받을 이벤트) |
-| GET / POST | `/rooms` | 목록(`?include_closed=1`) / 생성 `{agent, room_id, title?}` |
+| GET / POST | `/rooms` | 목록(`?include_closed=1`) / 생성 `{agent, room_id?, title?}` (room_id 를 비우면 제목으로 새 ID, 응답의 room.room_id 를 쓸 것) |
 | GET | `/rooms/:r` | 방 정보 + 멤버 |
 | PATCH | `/rooms/:r` | 제목 변경 `{title, agent?}` / 메시지 한도 `{max_messages}` (방 ID 는 폴더 이름이라 바꾸지 않음) |
 | DELETE | `/rooms/:r` | 방 삭제 → `{trash}`. 멤버는 모두 방에서 나오고, 방과 대화 기록은 휴지통(`trash` 표)으로 |
+| GET | `/trash` | 휴지통 목록 `{trash: [{id, room_id, title, created_at, deleted_at, messages}]}` (최근에 지운 것부터) |
+| POST | `/trash/:id/restore` | 휴지통의 방 되살리기 → `{room}`. 원래 ID 를 살아 있는 방이 쓰면 비어 있는 `ID-N` 으로 (메시지의 room 도 바꿈). 멤버·초대·신청은 돌아오지 않고 방장 없는(persistent) 방으로, 생성 시각은 그대로. 요약·승인 기록은 삭제 때 지워져 없음 |
 | POST | `/rooms/:r/invites` | `{agent, target}` (방장) |
 | POST | `/rooms/:r/invites/respond` | `{agent, accept}` |
 | POST | `/rooms/:r/requests` | `{agent, note?}` → `{room, joined}` (joined: 신청 대신 바로 들어감 — 내 away 자리 또는 이전 세션 자리) |

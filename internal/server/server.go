@@ -655,6 +655,17 @@ func (s *Server) routes() http.Handler {
 		trash, err := c.DeleteRoom(r.PathValue("r"))
 		return map[string]any{"trash": trash}, err
 	})
+	h("GET /trash", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return map[string]any{"trash": c.TrashList()}, nil
+	})
+	h("POST /trash/{id}/restore", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			return nil, &core.Error{Status: 400, Code: "bad_id", Message: "휴지통 번호가 숫자가 아님"}
+		}
+		room, err := c.RestoreRoom(id)
+		return map[string]any{"room": room}, err
+	})
 	h("POST /rooms/{r}/invites", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct{ Agent, Target string }
 		if err := readBody(r, &b); err != nil {
