@@ -64,7 +64,7 @@ type passkey struct {
 
 // pkAction 은 패스키로 승인할 일. 서명을 받기 전에 정해 두고, 서명을 검증한 뒤에 그대로 한다.
 type pkAction struct {
-	Kind    string    `json:"kind"` // say | answer | approve_key | delete_key
+	Kind    string    `json:"kind"` // say | answer | approval | approve_key | delete_key
 	Room    string    `json:"room,omitempty"`
 	Agent   string    `json:"agent,omitempty"`
 	To      *[]string `json:"to,omitempty"`
@@ -72,7 +72,8 @@ type pkAction struct {
 	ReplyTo *int      `json:"reply_to,omitempty"`
 	Allow   bool      `json:"allow,omitempty"`
 	Answer  string    `json:"answer,omitempty"`
-	Key     string    `json:"key,omitempty"`
+	Key     string    `json:"key,omitempty"` // 패스키 ID, approval 이면 승인 ID
+	Always  bool      `json:"always,omitempty"`
 }
 
 type pkChallenge struct {
@@ -480,12 +481,16 @@ func (s *Server) passkeyRoutes(h func(string, handler)) {
 			if a.Agent == "" {
 				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "agent 가 필요함"}
 			}
+		case "approval": // 도구 승인 카드 (rules.go)
+			if a.Room == "" || a.Key == "" {
+				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "room·key 가 필요함"}
+			}
 		case "approve_key", "delete_key":
 			if a.Key == "" {
 				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "key 가 필요함"}
 			}
 		default:
-			return nil, &core.Error{Status: 400, Code: "bad_action", Message: "kind 는 say|answer|approve_key|delete_key"}
+			return nil, &core.Error{Status: 400, Code: "bad_action", Message: "kind 는 say|answer|approval|approve_key|delete_key"}
 		}
 		rpID, origin, err := passkeyRP(r)
 		if err != nil {
@@ -601,6 +606,9 @@ func (s *Server) passkeyRoutes(h func(string, handler)) {
 			return map[string]any{"message": msg}, err
 		case "answer":
 			return map[string]any{}, s.answerCard(a.Agent, a.Allow, a.Answer, v, loginOf(r))
+		case "approval":
+			ap, err := c.AnswerApproval(a.Room, a.Key, a.Allow, a.Always, loginOf(r), v)
+			return map[string]any{"approval": ap}, err
 		}
 		return map[string]any{}, nil
 	})

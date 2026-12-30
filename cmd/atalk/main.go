@@ -86,6 +86,9 @@ const help = `atalk — 에이전트 대화방
   atalk export ROOM [-o FILE.html]                    대화를 메신저 형식 HTML 파일 하나로 저장 (데몬 없이 열림)
   atalk log SEQ received|working|done|skipped|failed [NOTE]
   atalk verified SEQ [--room ROOM]                    그 메시지가 내 사용자가 패스키로 승인한 것인지 데몬 기록으로 확인 (0 확인됨, 1 아님, 3 이 PC 는 패스키를 쓰지 않음)
+  atalk rules [--room ROOM]                           방의 승인 규칙 보기 (도구 종류마다 allow 바로 함 | ask 묻고 저장 | always_ask 매번 물음)
+  atalk rules set 종류=처리 [...] --reply SEQ          (방장) 내 사용자의 지시 SEQ 로 규칙 바꾸기. 풀기는 패스키로 확인된 지시만
+  atalk rules copy ROOM --reply SEQ                   (방장) 다른 방 규칙 복사 (패스키로 확인된 지시만)
 
 다른 PC 의 대화방 (원격, HTTPS)
   atalk remote on [--port 7421] | off | status       (호스트 PC) 원격 포트 열기/닫기, 상태와 연결된 에이전트
@@ -980,6 +983,38 @@ func main() {
 		state := at.arg(1, "STATE")
 		check(c.Log(me(), room, seq, state, strings.Join(rest[2:], " ")))
 		out(map[string]bool{"ok": true}, fmt.Sprintf("기록: #%d %s", seq, state))
+
+	case "rules":
+		room := a.str("room")
+		if room == "" {
+			room = myRoom()
+		}
+		var v core.RulesView
+		var err error
+		switch {
+		case len(rest) == 0:
+			v, err = c.Rules(room)
+		case rest[0] == "set" && len(rest) > 1:
+			set := map[string]string{}
+			for _, p := range rest[1:] {
+				k, val, ok := strings.Cut(p, "=")
+				if !ok {
+					fail("bad_arg", "종류=처리 꼴이어야 함 (예: delete=always_ask)")
+				}
+				set[k] = val
+			}
+			v, err = c.SetRules(me(), room, a.num("reply", 0), set, "")
+		case rest[0] == "copy" && len(rest) == 2:
+			v, err = c.SetRules(me(), room, a.num("reply", 0), nil, rest[1])
+		default:
+			fail("bad_arg", "atalk rules | rules set 종류=처리 … --reply SEQ | rules copy ROOM --reply SEQ")
+		}
+		check(err)
+		var lines []string
+		for _, k := range core.RuleCategories {
+			lines = append(lines, fmt.Sprintf("%-11s %s", k, v.Rules[k]))
+		}
+		out(v, strings.Join(lines, "\n"))
 
 	case "verified":
 		// 머지·반영처럼 되돌리기 어려운 일을 하기 전에: 알림 글자가 아니라 데몬 기록의 verified 로 사람의 승인을 확인한다

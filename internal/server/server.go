@@ -246,6 +246,7 @@ func (s *Server) routes() http.Handler {
 	s.adminRoutes(h)
 	s.remoteAdminRoutes(h)
 	s.approvalRoutes(h)
+	s.rulesRoutes(h)
 	s.passkeyRoutes(h)
 	h("POST /rooms/{r}/summaries", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.summaries(r) })
 	h("POST /agents/{id}/auto-ask", func(w http.ResponseWriter, r *http.Request) (any, error) { return s.postAutoAsk(r) })
