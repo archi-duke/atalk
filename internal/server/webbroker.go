@@ -183,7 +183,7 @@ func (s *Server) brokerReturn(w http.ResponseWriter, r *http.Request) {
 		fail("확인서의 이메일이 올바르지 않습니다.")
 		return
 	}
-	s.webVerified(w, r, id, cl.Sub)
+	s.webVerified(w, r, id, cl.Sub, nil)
 }
 
 func (s *Server) brokerRoutes(h func(string, handler)) {

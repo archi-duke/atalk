@@ -40,6 +40,8 @@ type webSession struct {
 	User string    `json:"user"`
 	Sub  string    `json:"sub,omitempty"`
 	Exp  time.Time `json:"exp"`
+	// Login 은 SSO 로 로그인한 사람의 신원 (메시지에 붙임). 구글·1회용 코드·예전 세션은 없음
+	Login *core.Login `json:"login,omitempty"`
 }
 
 // loadWebSessions: 로그인 쿠키(의 sha256) → 세션. 누구인지 없던 예전 형식은 버린다 (다시 로그인). r.mu 를 잡고 부른다.
@@ -272,7 +274,11 @@ func (s *Server) webOrAgent(api http.Handler) http.Handler {
 				writeErr(w, &core.Error{Status: 403, Code: "forbidden_origin", Message: "다른 출처에서 온 쓰기 요청은 받지 않음"})
 				return
 			}
-			inner.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteWebKey{}, true)))
+			ctx := context.WithValue(r.Context(), remoteWebKey{}, true)
+			if l := s.webLoginID(r); l != nil {
+				ctx = context.WithValue(ctx, loginKey{}, l)
+			}
+			inner.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/" {
@@ -367,6 +373,30 @@ details{margin-top:8px}summary{cursor:pointer;font-size:14px;opacity:.8}
 </form></body></html>`
 
 type remoteWebKey struct{}
+
+type loginKey struct{}
+
+// webLoginID 는 이 브라우저가 SSO 로 로그인했을 때의 신원. 그 뒤 SSO 서버 설정이 바뀌었으면 없는 것으로 본다.
+func (s *Server) webLoginID(r *http.Request) *core.Login {
+	ck, err := r.Cookie(webCookie)
+	if err != nil {
+		return nil
+	}
+	ses, ok := s.webSession(ck.Value)
+	if !ok || ses.Login == nil {
+		return nil
+	}
+	if c, ok := s.ssoConfig(); !ok || c.URL != ses.Login.Issuer {
+		return nil
+	}
+	return ses.Login
+}
+
+// loginOf 는 이 요청을 보낸 사람의 SSO 신원. 로그인한 원격 웹 화면이 아니면(로컬 화면·CLI·에이전트 토큰) nil.
+func loginOf(r *http.Request) *core.Login {
+	l, _ := r.Context().Value(loginKey{}).(*core.Login)
+	return l
+}
 
 // isRemoteWeb: 원격 포트로 로그인한 브라우저의 요청인지.
 func isRemoteWeb(r *http.Request) bool {

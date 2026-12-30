@@ -594,13 +594,13 @@ func (s *Server) passkeyRoutes(h func(string, handler)) {
 		case "say":
 			var msg core.Message
 			if a.To != nil {
-				msg, err = c.SayToV(a.Agent, a.Room, *a.To, a.Text, a.ReplyTo, v)
+				msg, err = c.SayToV(a.Agent, a.Room, *a.To, a.Text, a.ReplyTo, v, loginOf(r))
 			} else {
-				msg, err = c.SayReplyV(a.Agent, a.Room, a.Text, a.ReplyTo, v)
+				msg, err = c.SayReplyV(a.Agent, a.Room, a.Text, a.ReplyTo, v, loginOf(r))
 			}
 			return map[string]any{"message": msg}, err
 		case "answer":
-			return map[string]any{}, s.answerCard(a.Agent, a.Allow, a.Answer, v)
+			return map[string]any{}, s.answerCard(a.Agent, a.Allow, a.Answer, v, loginOf(r))
 		}
 		return map[string]any{}, nil
 	})

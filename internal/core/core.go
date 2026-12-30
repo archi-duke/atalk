@@ -2559,6 +2559,10 @@ func (c *Atalk) Post(agent, r string, in PostInput) (msg Message, err error) {
 				v := *in.Verified
 				out.Verified = &v
 			}
+			if in.Login != nil {
+				l := *in.Login
+				out.Login = &l
+			}
 		}
 		if !in.Human && typ == "task" && out.ReplyTo == nil {
 			out.ReplyTo = c.handlingHumanLocked(agent, r)
@@ -2960,11 +2964,11 @@ func (c *Atalk) Say(agent, room, text string) (Message, error) {
 
 // SayReply 는 Say 에 더해 특정 메시지에 대한 답장으로 보낸다 (웹 화면의 말풍선 답장하기).
 func (c *Atalk) SayReply(agent, room, text string, replyTo *int) (Message, error) {
-	return c.SayReplyV(agent, room, text, replyTo, nil)
+	return c.SayReplyV(agent, room, text, replyTo, nil, nil)
 }
 
-// SayReplyV 는 SayReply 에 데몬의 확인(패스키 승인)을 붙인다. v 가 nil 이면 SayReply 와 같다.
-func (c *Atalk) SayReplyV(agent, room, text string, replyTo *int, v *Verification) (Message, error) {
+// SayReplyV 는 SayReply 에 데몬의 확인(패스키 승인 v, SSO 로그인 l)을 붙인다. 둘 다 nil 이면 SayReply 와 같다.
+func (c *Atalk) SayReplyV(agent, room, text string, replyTo *int, v *Verification, l *Login) (Message, error) {
 	var names []string
 	_ = c.guard(func() error {
 		for _, e := range c.membersOf(room) {
@@ -3015,16 +3019,16 @@ func (c *Atalk) SayReplyV(agent, room, text string, replyTo *int, v *Verificatio
 			return Message{}, err
 		}
 	}
-	return c.Post(agent, room, PostInput{Type: "chat", To: to, Body: body, Human: true, ReplyTo: replyTo, Verified: v})
+	return c.Post(agent, room, PostInput{Type: "chat", To: to, Body: body, Human: true, ReplyTo: replyTo, Verified: v, Login: l})
 }
 
 // SayTo 는 받는 대상을 본문과 따로 받는다 (to = 에이전트 id 들, 비면 방 전체). 본문은 "@" 로 시작해도 그대로 둔다.
 func (c *Atalk) SayTo(agent, room string, to []string, text string, replyTo *int) (Message, error) {
-	return c.SayToV(agent, room, to, text, replyTo, nil)
+	return c.SayToV(agent, room, to, text, replyTo, nil, nil)
 }
 
-// SayToV 는 SayTo 에 데몬의 확인(패스키 승인)을 붙인다.
-func (c *Atalk) SayToV(agent, room string, to []string, text string, replyTo *int, v *Verification) (Message, error) {
+// SayToV 는 SayTo 에 데몬의 확인(패스키 승인 v, SSO 로그인 l)을 붙인다.
+func (c *Atalk) SayToV(agent, room string, to []string, text string, replyTo *int, v *Verification, l *Login) (Message, error) {
 	if strings.TrimSpace(text) == "" {
 		return Message{}, bad("empty_body", "보낼 내용이 없음")
 	}
@@ -3047,7 +3051,7 @@ func (c *Atalk) SayToV(agent, room string, to []string, text string, replyTo *in
 	if err != nil {
 		return Message{}, err
 	}
-	return c.Post(agent, room, PostInput{Type: "chat", To: ids, Body: strings.TrimSpace(text), Human: true, ReplyTo: replyTo, Verified: v})
+	return c.Post(agent, room, PostInput{Type: "chat", To: ids, Body: strings.TrimSpace(text), Human: true, ReplyTo: replyTo, Verified: v, Login: l})
 }
 
 // humanOf 는 에이전트를 쓰는 사람의 별칭: 카드 human → config.json user → "사용자".
@@ -3538,11 +3542,11 @@ func (c *Atalk) Asking(agent string) (on bool) {
 
 // AnswerAsk 는 웹 카드에서 고른 답을 그 에이전트의 사람 메시지로 보낸다 (질문 카드에 대한 답장). 에이전트는 이 메시지로 깨어나 이어 간다.
 func (c *Atalk) AnswerAsk(agent, answer string) error {
-	return c.AnswerAskV(agent, answer, nil)
+	return c.AnswerAskV(agent, answer, nil, nil)
 }
 
-// AnswerAskV 는 AnswerAsk 에 데몬의 확인(패스키 승인)을 붙인다.
-func (c *Atalk) AnswerAskV(agent, answer string, v *Verification) error {
+// AnswerAskV 는 AnswerAsk 에 데몬의 확인(패스키 승인 v, SSO 로그인 l)을 붙인다.
+func (c *Atalk) AnswerAskV(agent, answer string, v *Verification, l *Login) error {
 	var room string
 	var seq int
 	err := c.guard(func() error {
@@ -3565,6 +3569,10 @@ func (c *Atalk) AnswerAskV(agent, answer string, v *Verification) error {
 		if v != nil {
 			vv := *v
 			msg.Verified = &vv
+		}
+		if l != nil {
+			ll := *l
+			msg.Login = &ll
 		}
 		if seq > 0 {
 			s := seq

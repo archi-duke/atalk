@@ -146,6 +146,17 @@ type Message struct {
 	// Verified 는 사람이 패스키(지문·얼굴·PIN)로 직접 승인한 메시지일 때만 데몬이 붙인다 (server/passkey.go).
 	// 요청 본문으로는 정할 수 없다 — 에이전트가 사람의 승인을 흉내 내지 못하게.
 	Verified *Verification `json:"verified,omitempty"`
+	// Login 은 원격 웹에 SSO 로 로그인한 사람이 쓴 메시지일 때만 데몬이 로그인 세션에서 붙인다 (server/websso.go).
+	// Verified 처럼 요청 본문으로는 정할 수 없다. 없으면 누구인지 모르는 것 — Human(별칭)으로 짐작하지 않는다.
+	Login *Login `json:"login,omitempty"`
+}
+
+// Login 은 메시지를 쓴 사람의 로그인 신원.
+type Login struct {
+	By     string `json:"by"`     // "sso"
+	ID     string `json:"id"`     // SSO introspect 의 loginid 글자 그대로 (대소문자도 바꾸지 않음)
+	Issuer string `json:"issuer"` // 확인한 SSO 서버 주소 (다른 SSO 의 같은 ID 를 구분)
+	At     string `json:"at"`     // SSO 로 로그인한 시각 (그 뒤로 SSO 에 다시 묻지 않음)
 }
 
 // Verification 은 메시지를 사람이 직접 승인했다는 데몬의 확인.
@@ -377,4 +388,6 @@ type PostInput struct {
 	Human bool `json:"human,omitempty"`
 	// Verified 는 데몬 안에서만 정한다 (패스키 확인을 마친 사람의 말). JSON 본문으로는 받지 않는다.
 	Verified *Verification `json:"-"`
+	// Login 도 데몬 안에서만 정한다 (SSO 로 로그인한 웹 세션). JSON 본문으로는 받지 않는다.
+	Login *Login `json:"-"`
 }
