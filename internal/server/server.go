@@ -818,11 +818,20 @@ func (s *Server) routes() http.Handler {
 	})
 	h("GET /{$}", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		w.Header().Set("content-type", "text/html; charset=utf-8")
+		data := ""
 		if p := webPrefix(r); p != "" { // 게이트웨이 뒤 (예: /atalk): 화면의 "/…" 요청 앞에 붙일 경로를 알려 줌 (p 는 [A-Za-z0-9._~/-] 만)
-			_, _ = w.Write(bytes.Replace(viewerHTML, []byte("<!--ATALK_DATA-->"), []byte(`<script>window.ATALK_BASE="`+p+`";</script>`), 1))
+			data = `window.ATALK_BASE="` + p + `";`
+		}
+		if l := s.pageLogin(r); l != nil { // 원격 웹: 누구로 로그인했는지 (설정의 로그아웃). json.Marshal 이 < > & 를 이스케이프함
+			b, _ := json.Marshal(l)
+			data += "window.ATALK_LOGIN=" + string(b) + ";"
+			w.Header().Set("cache-control", "no-store") // 로그아웃한 뒤 뒤로 가기로 다시 보이지 않게
+		}
+		if data == "" {
+			_, _ = w.Write(viewerHTML)
 			return skip{}, nil
 		}
-		_, _ = w.Write(viewerHTML)
+		_, _ = w.Write(bytes.Replace(viewerHTML, []byte("<!--ATALK_DATA-->"), []byte("<script>"+data+"</script>"), 1))
 		return skip{}, nil
 	})
 	// 중계: 플러그인이 에이전트 대신 부름. 원격에 연결된 에이전트면 원격 데몬으로 (relay.go)

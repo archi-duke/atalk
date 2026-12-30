@@ -134,6 +134,31 @@ func TestMessageLogin(t *testing.T) {
 	say(byCode, "코드")
 	none("1회용 코드")
 
+	// 화면에 넘기는 로그인 정보: 누구로 들어왔는지, SSO 로 다시 로그인할 수 있는지. 이 PC 의 화면에는 없음
+	for want, b := range map[string]*http.Client{
+		`{"by":"sso","named":true,"sso":"사내 SSO","user":"duke.kimm"}`:           hc,
+		`{"by":"google","named":false,"sso":"사내 SSO","user":"me@example.com"}`: google,
+		`{"by":"code","named":false,"sso":"사내 SSO","user":""}`:                 byCode,
+	} {
+		if page := wt.want(b, "GET", "/", "", 200); !strings.Contains(page, "window.ATALK_LOGIN="+want+";") {
+			t.Fatalf("화면의 로그인 정보가 없음: %s", want)
+		}
+	}
+	local := httptest.NewRecorder()
+	wt.srv.routes().ServeHTTP(local, httptest.NewRequest("GET", "http://127.0.0.1/", nil))
+	if strings.Contains(local.Body.String(), "window.ATALK_LOGIN=") {
+		t.Fatal("이 PC 의 화면에는 로그인 정보가 없어야 함")
+	}
+	// 구글로 들어온 브라우저에서 로그아웃 없이 SSO 로 다시 로그인하면 SSO 로 바뀜
+	if body := ssoLogin(google); !strings.Contains(body, "location.replace") {
+		t.Fatalf("구글 → SSO: %.200s", body)
+	}
+	say(google, "바꿈")
+	check("구글에서 SSO 로", "바꿈")
+	// 어드민 로그아웃
+	wt.want(google, "POST", "/logout", "", 303)
+	wt.want(google, "GET", "/agents", "", 401)
+
 	// 데몬을 다시 띄워도(세션 파일에서 읽음) 그대로
 	wt.srv.remote.mu.Lock()
 	wt.srv.remote.web = nil
