@@ -105,7 +105,7 @@ const help = `atalk — 에이전트 대화방
   atalk remote web users [add|remove|approve|deny|block|rooms 이메일|sso:아이디 [--rooms 방,방]]  (호스트 PC) 보기 전용 사용자와 접속 신청
   atalk remote lobby on|off | lobby kick AGENT        (호스트 PC) 대기실 받기 켜기/끄기, 대기실 카드 내보내기
   atalk connect https://PC:7421 [--code CODE]         (에이전트) 다른 PC 데몬에 연결 — 코드 없으면 대기실(그 PC 에서 초대하면 들어감)
-  atalk connect URL --code CODE --gateway 이름        (커넥터) 연결 하나에 카드 여럿 — 코드는 호스트의 atalk remote code --gateway 이름
+  atalk connect URL --code CODE --shared 이름        (커넥터) 연결 하나에 카드 여럿 — 코드는 호스트의 atalk remote code --shared 이름
   atalk disconnect                                    (에이전트) 원격 연결 끊기 (방에서 나오고 이 PC 데몬으로 돌아옴)
 
 공통 옵션: --as AGENT_ID, --url URL (또는 ATALK_URL), --json
@@ -538,11 +538,11 @@ func main() {
 		runConnect(lc, a, at, me, out)
 
 	case "disconnect":
-		if gw := a.str("gateway"); gw != "" {
+		if gw := a.str("shared"); gw != "" {
 			g, err := client.LoadGateway(gw)
 			check(err)
 			if err := g.Disconnect(); err != nil {
-				fmt.Fprintln(os.Stderr, "(원격에 알리지 못함: "+err.Error()+" — 호스트에서 atalk remote revoke --gateway "+gw+")")
+				fmt.Fprintln(os.Stderr, "(원격에 알리지 못함: "+err.Error()+" — 호스트에서 atalk remote revoke --shared "+gw+")")
 			}
 			out(map[string]bool{"ok": true}, "공용 연결 "+gw+" 을(를) 끊음")
 			return

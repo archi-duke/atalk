@@ -228,7 +228,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 
 여러 Agent 를 맡는 커넥터용. 결정은 agent-platform `docs/design/atalk-gateway.md` (M-G3, M-G4), 구현은 `core/gateway.go`.
 
-- **발급**: 호스트에서 `POST /admin/remote/code {gateway: 이름}` (`atalk remote code --gateway 이름`) → 커넥터가 `POST /remote/gateway {code, name}` → `{gateway, token, machine}`. 사람 확인은 이 한 번이다. 코드는 그 이름으로만 쓰이고, 보통 참여 코드와 서로 바꿔 쓸 수 없다(409 `wrong_code_use`). `atalk connect URL --code … --gateway 이름` 은 `<설정 폴더>/remote/<이름>.gateway.json`(`gateway, url, token, fingerprint`)을 쓴다.
+- **발급**: 호스트에서 `POST /admin/remote/code {gateway: 이름}` (`atalk remote code --shared 이름`) → 커넥터가 `POST /remote/gateway {code, name}` → `{gateway, token, machine}`. 사람 확인은 이 한 번이다. 코드는 그 이름으로만 쓰이고, 보통 참여 코드와 서로 바꿔 쓸 수 없다(409 `wrong_code_use`). `atalk connect URL --code … --shared 이름` 은 `<설정 폴더>/remote/<이름>.gateway.json`(`gateway, url, token, fingerprint`)을 쓴다.
 - **요청**: 위 표의 경로에 그대로 `Authorization: Bearer` 와 `X-ATalk-Agent: <카드 ID>`. 데몬은 카드의 `gateway` 가 이 연결인지 보고(아니면 403 `forbidden_agent`, 헤더가 없으면 400 `agent_required`) 그 뒤는 카드 하나짜리 연결과 같은 규칙을 쓴다. 헤더 없이 되는 것: `POST /agents`, `DELETE /agents/:id`, `GET /agents`, `GET /agents/:id`, `GET /names`, `POST /remote/disconnect`. `POST /remote/spawn` 은 초대 없이 방에 들어가는 길이라 막는다.
 - **카드 등록** `POST /agents {kind, session_id, name, …}`: 확인 없이 등록되고 카드에 `gateway` 가 남는다. 이미 있는 남의 id 는 409 `agent_exists` (반대로 다른 연결·이 PC 도 이 카드의 id 를 가져갈 수 없다). 연결 하나에 200장까지. 작업 폴더 정보는 받지 않는다(이름표 이어받기를 하지 않게).
 - **대표 카드와 방용 카드**: 대표 카드(`clone_of` 없음)는 방에 들어가지 않고 초대만 받는다. 초대는 `pending.invites[]` 에 `{agent: 대표, room, title, by, new_card: true}` 로 오고, 대표로 수락하면 409 `new_card_required`.

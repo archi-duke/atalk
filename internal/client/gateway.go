@@ -37,7 +37,7 @@ func PairGateway(rawURL, code, name string) (*GatewayConn, string, error) {
 	}
 	_, fp, ok := strings.Cut(strings.TrimSpace(code), ".")
 	if !ok || fp == "" {
-		return nil, "", &Error{0, "bad_code", "공용 연결에는 --code 가 필요함 (호스트 PC 에서 atalk remote code --gateway " + name + ")"}
+		return nil, "", &Error{0, "bad_code", "공용 연결에는 --code 가 필요함 (호스트 PC 에서 atalk remote code --shared " + name + ")"}
 	}
 	u, err := normURL(rawURL)
 	if err != nil {

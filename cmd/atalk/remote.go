@@ -28,12 +28,12 @@ func runRemote(lc *client.Client, at args, out func(any, string)) {
 		check(err)
 		out(st, remoteStatusText(st))
 	case "code":
-		if gw := at.str("gateway"); gw != "" {
+		if gw := at.str("shared"); gw != "" {
 			pc, err := lc.NewGatewayCode(gw)
 			check(err)
 			lines := []string{"공용 연결 " + gw + " 의 참여 코드 (한 번만 쓸 수 있음, 10분 뒤 만료):", "  " + pc.Code, "", "커넥터가 있는 PC 에서 실행:"}
 			for _, u := range pc.URLs {
-				lines = append(lines, "  atalk connect "+u+" --code "+pc.Code+" --gateway "+gw)
+				lines = append(lines, "  atalk connect "+u+" --code "+pc.Code+" --shared "+gw)
 			}
 			lines = append(lines, "이 연결은 확인 없이 카드를 여럿 등록할 수 있습니다. 방에는 초대해야 들어옵니다.")
 			out(pc, strings.Join(lines, "\n"))
@@ -82,7 +82,7 @@ func runRemote(lc *client.Client, at args, out func(any, string)) {
 		lines = append(lines, "  (공유기 밖에서는 공인 IP 주소 + 같은 포트, 포트 포워딩 필요)", "로그인은 30일 유지. 모두 끊기: atalk remote web logout")
 		out(pc, strings.Join(lines, "\n"))
 	case "revoke":
-		if gw := at.str("gateway"); gw != "" {
+		if gw := at.str("shared"); gw != "" {
 			check(lc.RevokeGateway(gw))
 			out(map[string]bool{"ok": true}, "공용 연결 "+gw+" 을(를) 끊음 (토큰 철회, 딸린 카드 모두)")
 			return
@@ -104,7 +104,7 @@ func runRemote(lc *client.Client, at args, out func(any, string)) {
 			fail("bad_arg", "atalk remote lobby on|off|kick AGENT")
 		}
 	default:
-		fail("bad_arg", "atalk remote on|off|status|code [--gateway 이름]|web [logout]|revoke AGENT|--gateway 이름|lobby on|off|kick AGENT")
+		fail("bad_arg", "atalk remote on|off|status|code [--shared 이름]|web [logout]|revoke AGENT|--shared 이름|lobby on|off|kick AGENT")
 	}
 }
 
@@ -155,11 +155,11 @@ func remoteStatusText(st client.RemoteStatus) string {
 func runConnect(lc *client.Client, a, at args, me func() string, out func(any, string)) {
 	u := at.arg(0, "URL (https://PC:7421)")
 	code := a.str("code")                 // 없으면 대기실로 (그 PC 에서 초대하면 들어감)
-	if gw := a.str("gateway"); gw != "" { // 공용 연결: 에이전트가 아니라 커넥터의 연결 파일을 만든다
+	if gw := a.str("shared"); gw != "" { // 공용 연결: 에이전트가 아니라 커넥터의 연결 파일을 만든다
 		g, path, err := client.PairGateway(u, code, gw)
 		check(err)
 		out(map[string]any{"ok": true, "gateway": g.Gateway, "url": g.URL, "host": g.HostName, "file": path},
-			fmt.Sprintf("%s (%s) 에 공용 연결 %s 을(를) 만듦\n연결 파일: %s\n끊기: atalk disconnect --gateway %s", orText(g.HostName, "원격 PC"), g.URL, g.Gateway, path, g.Gateway))
+			fmt.Sprintf("%s (%s) 에 공용 연결 %s 을(를) 만듦\n연결 파일: %s\n끊기: atalk disconnect --shared %s", orText(g.HostName, "원격 PC"), g.URL, g.Gateway, path, g.Gateway))
 		return
 	}
 	id := me()

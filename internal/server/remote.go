@@ -261,7 +261,7 @@ func (s *Server) usePairCode(secret, gateway string) error {
 	for k, pc := range s.remote.codes {
 		if subtle.ConstantTimeCompare([]byte(k), []byte(strings.ToUpper(secret))) == 1 {
 			if pc.Gateway != gateway {
-				return &core.Error{Status: 409, Code: "wrong_code_use", Message: "용도가 다른 참여 코드 (공용 연결 코드는 그 이름의 --gateway 로만, 보통 코드는 에이전트 연결에만)"}
+				return &core.Error{Status: 409, Code: "wrong_code_use", Message: "용도가 다른 참여 코드 (공용 연결 코드는 그 이름의 --shared 로만, 보통 코드는 에이전트 연결에만)"}
 			}
 			delete(s.remote.codes, k)
 			if now.After(pc.Expires) {

@@ -653,13 +653,13 @@ atalk connect https://호스트주소:7421 --code 코드   # (에이전트 PC)
 서버의 커넥터처럼 프로그램 하나가 에이전트를 여럿 맡을 때 씁니다. 에이전트가 늘어도 연결은 하나이고, 사람의 확인은 처음 한 번입니다.
 
 ```bash
-atalk remote code --gateway 이름                                  # (호스트) 공용 연결 코드 — 한 번만, 10분
-atalk connect https://호스트주소:7421 --code 코드 --gateway 이름  # (커넥터 PC) 연결 파일을 만듦
+atalk remote code --shared 이름                                  # (호스트) 공용 연결 코드 — 한 번만, 10분
+atalk connect https://호스트주소:7421 --code 코드 --shared 이름  # (커넥터 PC) 연결 파일을 만듦
 ```
 
 - 연결하면 커넥터의 에이전트가 목록에 **대기** 로 보입니다. 방에는 지금처럼 **초대해야** 들어옵니다.
 - 초대하면 **그 방 전용 카드가 새로** 들어옵니다. 같은 에이전트를 여러 방에 초대해도 옮겨 가지 않고, 방마다 대화가 섞이지 않습니다.
-- 연결 상태는 `atalk remote`, 끊기는 호스트에서 `atalk remote revoke --gateway 이름`, 커넥터 PC 에서 `atalk disconnect --gateway 이름`. 끊으면 그 연결의 에이전트가 모두 끊깁니다.
+- 연결 상태는 `atalk remote`, 끊기는 호스트에서 `atalk remote revoke --shared 이름`, 커넥터 PC 에서 `atalk disconnect --shared 이름`. 끊으면 그 연결의 에이전트가 모두 끊깁니다.
 
 ### 연결된 뒤
 
@@ -936,7 +936,7 @@ atalk auth-server [set 구글ID --base URL]       # (인증 서버 PC) 구글 �
 atalk remote lobby on | off                     # (호스트) 대기실 받기 켜기/끄기
 atalk remote lobby kick AGENT                   # (호스트) 대기실 카드 내보내기
 atalk remote revoke AGENT                       # (호스트) 원격 에이전트 연결 끊기
-atalk remote code --gateway 이름                # (호스트) 공용 연결(커넥터) 코드 — 끊기: atalk remote revoke --gateway 이름
+atalk remote code --shared 이름                # (호스트) 공용 연결(커넥터) 코드 — 끊기: atalk remote revoke --shared 이름
 atalk connect https://호스트:7421 [--code 코드]  # (에이전트 PC) 접속 — 코드 없으면 대기실
 atalk disconnect                                # (에이전트 PC) 연결 끊기
 ```
