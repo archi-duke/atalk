@@ -58,7 +58,7 @@ func TestCloneAgent(t *testing.T) {
 		t.Fatal("원래 에이전트는 그대로 (방에 들어가지 않음)")
 	}
 	// 전에 만든 방별 세션이 있으면 그 세션이 다시 들어온다
-	tok, err := c.NewCloneSpawn(w, "r1", "대기·방1", "", w)
+	tok, err := c.NewCloneSpawn(w, "r1", "대기·방1", "", w, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestInviteOrClone(t *testing.T) {
 		t.Fatal("원래 세션은 r1 에 그대로")
 	}
 	// 전에 띄운 방별 세션이 있으면 그 세션이 들어온다
-	tok, err := c.NewCloneSpawn(b, "r2", "비·r2", "", b)
+	tok, err := c.NewCloneSpawn(b, "r2", "비·r2", "", b, "")
 	if err != nil {
 		t.Fatal(err)
 	}

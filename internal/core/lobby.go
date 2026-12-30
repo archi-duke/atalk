@@ -136,7 +136,7 @@ func (c *Atalk) LobbyPoll(agent, secret string) (token, room string, err error) 
 		token = newSecret()
 		c.remoteTokens[hashToken(token)] = RemoteToken{Agent: agent, CreatedAt: c.ts()}
 		c.st.PutRemoteTokens(c.remoteTokens)
-		c.joinInternal(agent, last.Room, RoleMember, true)
+		c.joinInternal(agent, last.Room, RoleMember, c.invitedBy(last.By), true)
 		room = last.Room
 		c.emit(Event{Type: "agent", Data: map[string]any{"agent": agent, "action": "update"}})
 		return nil

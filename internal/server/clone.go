@@ -95,7 +95,7 @@ func (s *Server) cloneInto(owner, room string, t core.AgentView) (map[string]any
 		name = string(rs[:32])
 	}
 	out, err := s.spawn(SpawnInput{By: origin.ID, Kind: origin.Kind, Cwd: *origin.Cwd, Name: name, Room: room,
-		Headless: origin.Kind != "opencode", cloneOf: origin.ID, prompt: cloneIntro(origin, room)})
+		Headless: origin.Kind != "opencode", cloneOf: origin.ID, inviter: owner, prompt: cloneIntro(origin, room)})
 	if err != nil {
 		return nil, err
 	}
