@@ -21,6 +21,7 @@ type SpawnInput struct {
 	Room   string `json:"room,omitempty"`   // 들어갈 방 (없으면 띄우는 에이전트의 방, "-" 이면 방에 넣지 않음)
 	Headless bool `json:"headless,omitempty"` // 창 없이 (메시지마다 데몬이 한 턴씩) — Claude Code·Codex
 	cloneOf string // 방별 세션으로 띄울 때 원래 에이전트 (clone.go, API 로는 받지 않음)
+	inviter string // 방별 세션을 초대한 방장 ("" 이면 사람)
 	prompt  string // 첫 지시 전체 (있으면 안내를 붙이지 않고 그대로)
 }
 
@@ -85,7 +86,11 @@ func (s *Server) spawn(in SpawnInput) (any, error) {
 	if err != nil {
 		return nil, &core.Error{Status: 409, Code: "spawn_unsupported", Message: err.Error()}
 	}
-	token, err := c.NewCloneSpawn(by.ID, room, strings.TrimSpace(in.Name), prompt, in.cloneOf) // opencode 는 플러그인이 이 지시를 세션에 직접 보낸다
+	inviter := by.ID
+	if in.cloneOf != "" {
+		inviter = in.inviter
+	}
+	token, err := c.NewCloneSpawn(by.ID, room, strings.TrimSpace(in.Name), prompt, in.cloneOf, inviter) // opencode 는 플러그인이 이 지시를 세션에 직접 보낸다
 	if err != nil {
 		return nil, err
 	}

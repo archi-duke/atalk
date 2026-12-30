@@ -72,6 +72,9 @@ func TestGateway(t *testing.T) {
 	if c1.Room == nil || *c1.Room != "r1" || c1.CloneOf != base.ID || c1.CloneRoom != "r1" || c1.Name != "ZeroOne" || !c1.Intro {
 		t.Fatalf("방용 카드: %+v", c1)
 	}
+	if ms := ok(c.ReadMessages("r1", 0, 100)); ms[len(ms)-1].Body != "ZeroOne 입장 (사용자 초대)" {
+		t.Fatalf("입장 줄: %q", ms[len(ms)-1].Body)
+	}
 	if v := ok(c.GetAgent(base.ID)); v.Room != nil {
 		t.Fatal("대표 카드는 방에 들어가지 않음")
 	}

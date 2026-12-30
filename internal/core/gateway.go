@@ -104,7 +104,7 @@ func (c *Atalk) GatewayRegister(name string, in RegisterInput, inv *GatewayInvit
 	in.Spawn, in.Ancestors = "", nil
 	id := MakeAgentID(in.Kind, in.SessionID)
 
-	joined, consumed := false, false
+	joined, consumed, by := false, false, ""
 	err = c.guard(func() error {
 		card, had := c.agents[id]
 		if had && card.Gateway != name {
@@ -143,7 +143,7 @@ func (c *Atalk) GatewayRegister(name string, in RegisterInput, inv *GatewayInvit
 				if i < 0 {
 					return notFound("no_invite", "%s 방에서 받은 초대가 없음", inv.Room)
 				}
-				room.Invites[i].Status = "accepted"
+				room.Invites[i].Status, by = "accepted", room.Invites[i].By
 				c.saveRoom(room)
 				consumed = true
 			}
@@ -186,7 +186,7 @@ func (c *Atalk) GatewayRegister(name string, in RegisterInput, inv *GatewayInvit
 		if _, ok := c.rooms[inv.Room]; !ok {
 			return notFound("room_not_found", "방이 없어짐: %s", inv.Room)
 		}
-		c.joinInternal(id, inv.Room, RoleMember, true)
+		c.joinInternal(id, inv.Room, RoleMember, c.invitedBy(by), true)
 		c.emit(Event{Type: "agent", Data: map[string]any{"agent": id, "action": "update"}})
 		res.Agent = c.view(cur)
 		return nil

@@ -544,6 +544,7 @@ func (c *Atalk) roomView(room *Room) RoomView {
 type pendingSpawn struct {
 	By, Room, Name string
 	CloneOf        string // 방별 세션이면 원래 에이전트 (CloneFor)
+	Inviter        string // 방에 들인 쪽 (에이전트 id, "" 이면 사람) — 방 기록의 "입장 (… 초대)"
 	Prompt         string // 첫 지시 — 플러그인이 세션에 직접 보낼 때 (opencode)
 	At             time.Time
 }
@@ -553,13 +554,17 @@ const spawnTTL = 10 * time.Minute
 
 // NewSpawn 은 atalk spawn 이 새 창을 열기 전에 표식을 만든다. 새 세션이 이 표식으로 등록하면 by 가 띄운 것으로 기록되고 room 에 들어간다.
 func (c *Atalk) NewSpawn(by, room, name, prompt string) (token string, err error) {
-	return c.NewCloneSpawn(by, room, name, prompt, "")
+	return c.newSpawn(pendingSpawn{By: by, Room: room, Name: name, Prompt: prompt, Inviter: by})
 }
 
-// NewCloneSpawn 은 NewSpawn 과 같고, cloneOf 가 있으면 새 세션을 그 에이전트의 room 방별 세션으로 기록한다.
-func (c *Atalk) NewCloneSpawn(by, room, name, prompt, cloneOf string) (token string, err error) {
+// NewCloneSpawn 은 NewSpawn 과 같고, 새 세션을 cloneOf 에이전트의 room 방별 세션으로 기록한다. inviter 는 초대한 방장 ("" 이면 사람).
+func (c *Atalk) NewCloneSpawn(by, room, name, prompt, cloneOf, inviter string) (token string, err error) {
+	return c.newSpawn(pendingSpawn{By: by, Room: room, Name: name, Prompt: prompt, CloneOf: cloneOf, Inviter: inviter})
+}
+
+func (c *Atalk) newSpawn(p pendingSpawn) (token string, err error) {
 	err = c.guard(func() error {
-		if _, err := c.requireAgent(by); err != nil {
+		if _, err := c.requireAgent(p.By); err != nil {
 			return err
 		}
 		if c.spawns == nil {
@@ -571,7 +576,8 @@ func (c *Atalk) NewCloneSpawn(by, room, name, prompt, cloneOf string) (token str
 			}
 		}
 		token = newSecret()[:24]
-		c.spawns[token] = pendingSpawn{By: by, Room: room, Name: name, Prompt: prompt, CloneOf: cloneOf, At: c.now()}
+		p.At = c.now()
+		c.spawns[token] = p
 		return nil
 	})
 	return
@@ -622,7 +628,7 @@ func (c *Atalk) CloneFor(origin, room string) (v AgentView, ok bool) {
 // ClaimSpawn 은 이미 등록된 세션이 spawn 표식을 쓴다 — 띄운 에이전트로 기록하고 이름을 주고 그 방에 들인다.
 // opencode 는 켜질 때 빈 세션을 하나 더 만들어, 등록 순서가 아니라 처음 일을 시작한 세션이 표식을 써야 한다.
 func (c *Atalk) ClaimSpawn(agent, token string) (v AgentView, prompt string, err error) {
-	var room, by string
+	var room, by, inviter string
 	err = c.guard(func() error {
 		cur, err := c.requireAgent(agent)
 		if err != nil {
@@ -633,7 +639,7 @@ func (c *Atalk) ClaimSpawn(agent, token string) (v AgentView, prompt string, err
 			return conflict("spawn_expired", "띄우기 표식이 없거나 지났음")
 		}
 		delete(c.spawns, token)
-		cur.SpawnedBy, room, by, prompt = p.By, p.Room, p.By, p.Prompt
+		cur.SpawnedBy, room, by, inviter, prompt = p.By, p.Room, p.By, p.Inviter, p.Prompt
 		if p.Name != "" {
 			cur.Name = p.Name
 		}
@@ -651,21 +657,21 @@ func (c *Atalk) ClaimSpawn(agent, token string) (v AgentView, prompt string, err
 		if r, e := c.GetRoom(room); e == nil && r.Owner != nil && *r.Owner == by {
 			owner = by
 		}
-		_, _ = c.Invite(owner, room, agent)
+		_, _ = c.inviteBy(owner, inviter, room, agent)
 	}
 	v, err = c.GetAgent(agent)
 	return
 }
 
 func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
-	var spawnRoom, spawnBy string
+	var spawnRoom, spawnBy, inviter string
 	defer func() {
 		if err == nil && spawnRoom != "" { // 띄운 에이전트의 방으로 (같은 PC 대기 중이면 초대 즉시 입장)
 			owner := ""
 			if room, e := c.GetRoom(spawnRoom); e == nil && room.Owner != nil && *room.Owner == spawnBy {
 				owner = spawnBy
 			}
-			if _, e := c.Invite(owner, spawnRoom, res.Agent.ID); e == nil {
+			if _, e := c.inviteBy(owner, inviter, spawnRoom, res.Agent.ID); e == nil {
 				if v, e := c.GetAgent(res.Agent.ID); e == nil {
 					res.Agent = v
 				}
@@ -784,14 +790,14 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 			cur.LastRoom = ""
 			c.saveCard(cur)
 			if _, err := c.requireRoom(r, true); err == nil {
-				c.joinInternal(id, r, RoleMember, false) // 복귀 — 이미 인사한 방
+				c.joinInternal(id, r, RoleMember, "", false) // 복귀 — 이미 인사한 방
 				res.Recovery = c.buildRecovery(id, 0)
 			}
 		}
 		if cur := c.agents[id]; cur != nil && cur.SpawnedBy == "" { // 누가 띄웠나: atalk spawn 표식, 아니면 부모 프로세스가 등록된 에이전트
 			if p, ok := c.spawns[in.Spawn]; in.Spawn != "" && ok && c.now().Sub(p.At) <= spawnTTL {
 				delete(c.spawns, in.Spawn)
-				cur.SpawnedBy, spawnRoom, spawnBy = p.By, p.Room, p.By
+				cur.SpawnedBy, spawnRoom, spawnBy, inviter = p.By, p.Room, p.By, p.Inviter
 				if p.Name != "" {
 					cur.Name = p.Name
 				}
@@ -1434,7 +1440,7 @@ func (c *Atalk) CreateRoomWith(agent, roomID, title, description string, maxMess
 		c.saveRoom(room)
 		c.saveCursors(roomID)
 		if agent != "" {
-			c.joinInternal(agent, roomID, RoleOwner, false) // 방을 만든 방장 — 맞이하는 쪽
+			c.joinInternal(agent, roomID, RoleOwner, "", false) // 방을 만든 방장 — 맞이하는 쪽
 		} else {
 			c.systemMessage(roomID, c.humanOf("")+"(사람) 이 방을 만듦 — 처음 들어오는 에이전트가 방장이 됩니다", false)
 		}
@@ -1572,7 +1578,13 @@ func (c *Atalk) ListRooms(includeClosed bool) (out []RoomView, err error) {
 	return
 }
 
-func (c *Atalk) Invite(owner, r, target string) (v RoomView, err error) {
+func (c *Atalk) Invite(owner, r, target string) (RoomView, error) {
+	return c.inviteBy(owner, owner, r, target)
+}
+
+// inviteBy 는 Invite 와 같고, 권한은 owner 로 보되 초대한 쪽은 inviter 로 적는다
+// (방장이 아닌 에이전트가 새 세션을 띄워 자기 방에 들일 때 사람이 초대한 것으로 남지 않게).
+func (c *Atalk) inviteBy(owner, inviter, r, target string) (v RoomView, err error) {
 	err = c.guard(func() error {
 		target, newCard, err := c.gatewayTarget(target, r)
 		if err != nil {
@@ -1596,11 +1608,14 @@ func (c *Atalk) Invite(owner, r, target string) (v RoomView, err error) {
 			c.systemMessage(r, "대화방 다시 열림 ("+c.humanOf("")+" (사람)이 "+c.nameOf(target)+" 초대)", false)
 			c.emit(Event{Type: "room", Data: map[string]any{"room": r, "action": "reopen"}})
 		}
-		by := owner
-		if owner == "" { // 사람이 화면·터미널에서 초대 (방장이 없거나 있어도)
+		by := inviter
+		if inviter == "" { // 사람이 화면·터미널에서 초대 (방장이 없거나 있어도)
 			by = c.humanOf("") + " (사람)"
-		} else if err := c.requireOwner(owner, room); err != nil {
-			return err
+		}
+		if owner != "" {
+			if err := c.requireOwner(owner, room); err != nil {
+				return err
+			}
 		}
 		if _, err := c.requireAgent(target); err != nil {
 			return err
@@ -1617,7 +1632,7 @@ func (c *Atalk) Invite(owner, r, target string) (v RoomView, err error) {
 		c.saveRoom(room)
 		if c.autoAccepts(owner, target) {
 			// 같은 PC 안에서 대기 중인 에이전트 → 초대를 바로 수락해 입장시킨다 (이전 세션 자리가 있으면 그 자리로)
-			c.joinInternal(target, r, RoleMember, true)
+			c.joinInternal(target, r, RoleMember, c.invitedBy(by), true)
 			v = c.roomView(room)
 			return nil
 		}
@@ -1671,7 +1686,7 @@ func (c *Atalk) RespondInvite(agent, r string, accept bool) (v RoomView, err err
 		}
 		c.saveRoom(room)
 		if accept {
-			c.joinInternal(agent, r, RoleMember, true)
+			c.joinInternal(agent, r, RoleMember, c.invitedBy(room.Invites[idx].By), true)
 		} else if room.Owner != nil {
 			c.emit(Event{Type: "invite", To: []string{*room.Owner}, Data: map[string]any{"room": r, "agent": agent, "declined": true}})
 		} else if len(c.membersOf(r)) == 0 && !slices.ContainsFunc(room.Invites, func(i Invite) bool { return i.Status == "pending" }) {
@@ -1753,7 +1768,7 @@ func (c *Atalk) RespondRequest(owner, r, target string, approve bool) (v RoomVie
 		}
 		c.saveRoom(room)
 		if approve {
-			c.joinInternal(target, r, RoleMember, true)
+			c.joinInternal(target, r, RoleMember, "참여 신청 승인", true)
 		} else {
 			c.emit(Event{Type: "request", To: []string{target}, Data: map[string]any{"room": r, "rejected": true}})
 		}
@@ -1814,6 +1829,11 @@ func (c *Atalk) pendingLocked(agent string) Pending {
 
 // ───────────────────────── 입장 / 퇴장 (내부) ─────────────────────────
 
+// invitedBy 는 초대한 쪽(Invite.By: 에이전트 id 또는 "이름 (사람)")을 입장 줄에 쓸 말로 바꾼다.
+func (c *Atalk) invitedBy(by string) string {
+	return strings.TrimSuffix(c.nameOf(by), " (사람)") + " 초대"
+}
+
 // joinInternal: 세션 하나 = 방 하나. 다른 방에 있으면 먼저 그 방에서 나온다.
 // clearPendingFor 는 agent 가 r 방에 들어갔으니 남아 있는 초대·신청을 수락/승인으로 표시한다.
 func (c *Atalk) clearPendingFor(agent, r string) {
@@ -1836,7 +1856,8 @@ func (c *Atalk) clearPendingFor(agent, r string) {
 
 // greet 이면(초대 수락·신청 승인으로 새로 들어옴) 먼저 인사·자기소개를 해야 하는 상태(Intro)로 둔다.
 // 이미 있던 자리로 돌아가거나 이전 세션 자리를 이어받는 경우는 이미 인사한 방이므로 두지 않는다.
-func (c *Atalk) joinInternal(agent, r, role string, greet bool) {
+// how 는 어떻게 들어왔는지("사용자 초대", "참여 신청 승인") — 방 기록의 입장 줄에 붙는다. "" 이면 붙이지 않는다.
+func (c *Atalk) joinInternal(agent, r, role, how string, greet bool) {
 	c.activateLocked(agent) // 방에 들어가면 임시 세션 확정 (이전 세션 이름표·자리 넘겨받기)
 	if cur, ok := c.memberships[agent]; ok {
 		if cur.Room == r {
@@ -1870,9 +1891,16 @@ func (c *Atalk) joinInternal(agent, r, role string, greet bool) {
 
 	c.clearPendingFor(agent, r)
 	c.logMembership(MembershipEvent{TS: now, Agent: agent, Room: r, Event: "join", Detail: role})
-	suffix := ""
+	var notes []string
 	if role == RoleOwner {
-		suffix = " (방장)"
+		notes = append(notes, "방장")
+	}
+	if how != "" {
+		notes = append(notes, how)
+	}
+	suffix := ""
+	if len(notes) > 0 {
+		suffix = " (" + strings.Join(notes, ", ") + ")"
 	}
 	c.systemMessage(r, c.nameOf(agent)+" 입장"+suffix, false)
 	c.emit(Event{Type: "membership", To: []string{agent}, Data: map[string]any{"agent": agent, "room": r, "action": "join", "role": role}})

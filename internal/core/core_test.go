@@ -1737,6 +1737,51 @@ func TestSpawn(t *testing.T) {
 	}
 }
 
+// 방 기록의 입장 줄에 들어온 경위(누가 초대했는지)가 남는다.
+func TestJoinNotice(t *testing.T) {
+	e := newEnv(t)
+	for p := 401; p <= 409; p++ {
+		e.alive[p] = true
+	}
+	c := e.core()
+	a, b, d := setup(t, c)
+	last := func(want string) {
+		t.Helper()
+		ms := ok(c.ReadMessages("r", 0, 1000))
+		if got := ms[len(ms)-1].Body; got != want {
+			t.Fatalf("입장 줄: %q, 기대 %q", got, want)
+		}
+	}
+	reg := func(sid, name string, pid int, spawn string) string {
+		return ok(c.Register(RegisterInput{Kind: "codex", SessionID: sid, Name: s(name), Pid: i(pid), Spawn: spawn})).Agent.ID
+	}
+	ok(c.CreateRoom(a, "r", "", 0))
+	last("A 입장 (방장)")
+	ok(c.Invite(a, "r", b)) // 방장 에이전트가 초대 → 자동 입장
+	last("B 입장 (A 초대)")
+	ok(c.Invite("", "r", d)) // 사람이 초대 → 자동 입장
+	last("C 입장 (사용자 초대)")
+	noAutoAccept(c)
+	x := reg("x", "X", 401, "")
+	ok(c.Invite("", "r", x))
+	ok(c.RespondInvite(x, "r", true)) // 수락
+	last("X 입장 (사용자 초대)")
+	y := reg("y", "Y", 402, "")
+	ok(c.RequestJoin(y, "r", ""))
+	ok(c.RespondRequest(a, "r", y, true))
+	last("Y 입장 (참여 신청 승인)")
+	// 방장이 아닌 에이전트가 띄운 세션은 그 에이전트가, 방별 세션은 초대한 사람이 들인 것으로
+	k := reg("k", "", 403, ok(c.NewSpawn(b, "r", "도우미", "")))
+	if inv := ok(c.Pending(k)).Invites; len(inv) != 1 || inv[0].By != b {
+		t.Fatalf("띄운 쪽이 초대한 것으로: %+v", inv)
+	}
+	ok(c.RespondInvite(k, "r", true))
+	last("도우미 입장 (B 초대)")
+	k2 := reg("k2", "", 404, ok(c.NewCloneSpawn(y, "r", "Y·r", "", y, "")))
+	ok(c.RespondInvite(k2, "r", true))
+	last("Y·r 입장 (사용자 초대)")
+}
+
 // 전달함 → "received" 자동 기록 (에이전트가 이미 남긴 기록이 있으면 건너뜀, 방 멤버가 아니면 무시).
 func TestLogDelivered(t *testing.T) {
 	c := newEnv(t).core()
@@ -2050,7 +2095,7 @@ func TestHumanInviteReopensClosedRoom(t *testing.T) {
 			bodies = append(bodies, m.Body)
 		}
 		j := strings.Join(bodies, "|")
-		if !strings.Contains(j, "예전 대화") || !strings.Contains(j, "대화방 다시 열림") || !strings.Contains(j, "B 입장 (방장)") {
+		if !strings.Contains(j, "예전 대화") || !strings.Contains(j, "대화방 다시 열림") || !strings.Contains(j, "B 입장 (방장, 사용자 초대)") {
 			t.Fatal(j)
 		}
 	})
@@ -2101,7 +2146,7 @@ func TestCloneSpawn(t *testing.T) {
 	ok(c.CreateRoom(a, "r1", "", 0))
 	ok(c.Invite(a, "r1", b))
 	ok(c.CreateRoom(d, "r2", "", 0))
-	tok := ok(c.NewCloneSpawn(b, "r2", "비·r2", "", b))
+	tok := ok(c.NewCloneSpawn(b, "r2", "비·r2", "", b, ""))
 	res := ok(c.Register(RegisterInput{Kind: "codex", SessionID: "cl", Pid: i(401), Spawn: tok}))
 	v := res.Agent
 	if v.CloneOf != b || v.CloneRoom != "r2" || v.SpawnedBy != b || v.Name != "비·r2" {

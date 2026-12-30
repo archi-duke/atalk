@@ -213,7 +213,7 @@ func (c *Atalk) SpawnRemote(by string, in RegisterInput) (res RegisterResult, to
 		c.saveCard(cur)
 		if m, ok := c.memberships[by]; ok && m.State == StateInRoom {
 			if mm, ok := c.memberships[id]; !ok || mm.Room != m.Room {
-				c.joinInternal(id, m.Room, RoleMember, true)
+				c.joinInternal(id, m.Room, RoleMember, c.invitedBy(by), true)
 			}
 		}
 		c.emit(Event{Type: "agent", Data: map[string]any{"agent": id, "action": "update"}})
