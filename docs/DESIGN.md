@@ -62,7 +62,7 @@
 
 방 정보(`GET /rooms/:r`)의 멤버에는 `cursor`(마지막으로 읽은 seq)가 들어간다. 뷰어는 이것으로 메시지마다 "안 읽은 사람 수" 를 보여 준다.
 
-**메시지**: `seq, id, ts, room, from, type(chat|task|result|status|system), to[], reply_to, body, human?`
+**메시지**: `seq, id, ts, room, from, type(chat|task|result|status|system), to[], reply_to, body, human?, verified?, login?`
 - `from` 은 항상 에이전트 id. 사람이 직접 입력한 메시지는 `human` 에 그 사람의 별칭이 들어가고 `<human>@<에이전트 이름>` 으로 표시한다.
   별칭은 데몬이 붙인다: 카드 `human` → 설정의 `user` → "사용자". (`POST /rooms/:r/messages` 의 `human: true`)
 - 사람 메시지 입력: 에이전트 입력창의 `>> 말` (Claude Code UserPromptSubmit 훅이 원문 그대로 올리고 모델로는 보내지 않음 / opencode 플러그인 `chat.message`), CLI `atalk say`. 앞쪽 `@이름` 은 받는 대상.
@@ -216,6 +216,17 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
   `client.ForAgent(id)` 가 이 파일이 있으면 원격 클라이언트를 돌려주므로 CLI·훅(wait 포함)이 그대로 원격 데몬과 통신한다. 원격 등록은 cwd·pid 대신 host·workspace_id 를 보낸다.
 - **중계** `ANY /relay/{agent}/{경로…}` (내부 포트만): 연결 파일이 있으면 이 데몬이 원격 데몬으로 전달(지문 확인, Bearer, `POST /agents` 는 원격용 카드로 바꿈, SSE 도 흘려보냄, 실패하면 502 `remote_unreachable`),
   없으면 이 데몬에서 그대로 처리한다. opencode 서버·TUI 플러그인은 세션 요청을 모두 중계로 보내므로 HTTPS·토큰을 몰라도 원격 연결을 따라간다 (중계가 없는 예전 데몬이면 직접 부름).
+
+### 메시지의 로그인 신원 (login)
+
+원격 웹에 SSO 로 로그인한 사람이 쓴 메시지에는 데몬이 `login {by:"sso", id, issuer, at}` 를 붙인다. 다른 에이전트가 "지시한 사람의 권한" 으로 일할 때 그 사람이 누구인지 아는 근거다.
+
+- `id` 는 introspect 의 `loginid` 글자 그대로 (사용자 명단의 `sso:<아이디>` 는 소문자로 견주지만 이 값은 바꾸지 않음). `issuer` 는 설정한 SSO 주소, `at` 은 로그인한 시각.
+- 로그인 세션(`web_sessions.json`)에 담아 두고 `webOrAgent` 가 요청 context 로 넘긴다. `/say`, `/messages`(human), 카드 답(atalk ask), 패스키 승인이 만드는 사람 메시지에 붙는다. `PostInput.Login` 은 `json:"-"` 라서 요청 본문으로는 넣을 수 없다.
+- **없는 경우**: 구글·1회용 코드 로그인, 로컬 화면, CLI 입력·`atalk say`, 에이전트의 글(사람의 일을 넘긴 task 포함), 예전 세션과 메시지. 이때 `human` 별칭으로 짐작하거나 `reply_to` 를 따라가 사람의 권한을 쓰지 않는다.
+- 가짜 code 를 받는 SSO(시험용 목)로 로그인하면 붙이지 않는다. SSO 주소를 바꾸면 예전 주소로 로그인한 세션의 신원은 더 붙지 않는다.
+- 읽는 쪽은 `issuer` 가 기대한 값인지와 `at` 이 얼마나 오래됐는지를 함께 본다: 웹 로그인은 30일이고 그동안 SSO 에 다시 묻지 않으므로 퇴사·정지가 바로 드러나지 않는다.
+- `verified` 와 별개다: `login` 은 누구인지, `verified` 는 등록된 패스키로 승인했는지. 데몬과 같은 계정으로 도는 프로그램이 설정·세션 파일을 고치는 것은 막지 못한다.
 
 ### 사람 승인 (패스키)
 

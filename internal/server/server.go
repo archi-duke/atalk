@@ -731,10 +731,10 @@ func (s *Server) routes() http.Handler {
 			return nil, err
 		}
 		if b.To != nil {
-			msg, err := c.SayTo(b.Agent, r.PathValue("r"), *b.To, b.Text, b.ReplyTo)
+			msg, err := c.SayToV(b.Agent, r.PathValue("r"), *b.To, b.Text, b.ReplyTo, nil, loginOf(r))
 			return map[string]any{"message": msg}, err
 		}
-		msg, err := c.SayReply(b.Agent, r.PathValue("r"), b.Text, b.ReplyTo)
+		msg, err := c.SayReplyV(b.Agent, r.PathValue("r"), b.Text, b.ReplyTo, nil, loginOf(r))
 		return map[string]any{"message": msg}, err
 	})
 	h("GET /rooms/{r}/messages", func(w http.ResponseWriter, r *http.Request) (any, error) {
@@ -753,6 +753,7 @@ func (s *Server) routes() http.Handler {
 		if err := readActor(r, &b, &b.Agent); err != nil {
 			return nil, err
 		}
+		b.PostInput.Login = loginOf(r) // 사람 메시지(human)에만 붙음
 		msg, err := c.Post(b.Agent, r.PathValue("r"), b.PostInput)
 		if err == nil {
 			s.askIfRequest(msg)

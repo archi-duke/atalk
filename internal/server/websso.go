@@ -146,40 +146,45 @@ func (s *Server) ssoCallbackHandler(w http.ResponseWriter, r *http.Request) {
 		fail("로그인 요청이 만료됐거나 맞지 않습니다. 다시 시도하세요.")
 		return
 	}
-	id, err := ssoExchange(c, q.Get("code"))
+	id, raw, err := ssoExchange(c, q.Get("code"))
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	s.webVerified(w, r, ssoPrefix+id, "")
+	var login *core.Login
+	if !ssoLenient(c) { // 아무 code 나 받는 시험용 SSO 의 아이디는 신원으로 쓰지 않는다
+		login = &core.Login{By: "sso", ID: raw, Issuer: c.URL, At: time.Now().UTC().Format("2006-01-02T15:04:05.000Z")}
+	}
+	s.webVerified(w, r, ssoPrefix+id, "", login)
 }
 
-// ssoExchange 는 code → sessionToken → loginid (소문자). 이 PC 데몬이 SSO 서버에 직접 묻는다.
-func ssoExchange(c SSOConfig, code string) (string, error) {
+// ssoExchange 는 code → sessionToken → loginid. id 는 명단과 견줄 소문자, raw 는 SSO 가 준 글자 그대로.
+// 이 PC 데몬이 SSO 서버에 직접 묻는다.
+func ssoExchange(c SSOConfig, code string) (id, raw string, err error) {
 	if code == "" {
-		return "", errors.New("SSO 에서 받은 코드가 없습니다.")
+		return "", "", errors.New("SSO 에서 받은 코드가 없습니다.")
 	}
 	var ex struct {
 		SessionToken string `json:"sessionToken"`
 	}
 	if err := ssoGet(c.URL+"/Account/exchange?"+url.Values{"code": {code}}.Encode(), &ex); err != nil || ex.SessionToken == "" {
-		return "", fmt.Errorf("SSO 코드를 바꾸지 못했습니다 (만료됐거나 이미 쓴 코드). 다시 시도하세요.%s", errSuffix(err))
+		return "", "", fmt.Errorf("SSO 코드를 바꾸지 못했습니다 (만료됐거나 이미 쓴 코드). 다시 시도하세요.%s", errSuffix(err))
 	}
 	var in struct {
 		LoginID string `json:"loginid"`
 		Active  any    `json:"active"` // 계약은 "true" (문자열), true 도 받음
 	}
 	if err := ssoGet(c.URL+"/Account/introspect?"+url.Values{"token": {ex.SessionToken}}.Encode(), &in); err != nil {
-		return "", fmt.Errorf("SSO 에서 사용자를 확인하지 못했습니다.%s", errSuffix(err))
+		return "", "", fmt.Errorf("SSO 에서 사용자를 확인하지 못했습니다.%s", errSuffix(err))
 	}
 	if a := fmt.Sprint(in.Active); a != "true" {
-		return "", errors.New("SSO 세션이 유효하지 않습니다. 다시 로그인하세요.")
+		return "", "", errors.New("SSO 세션이 유효하지 않습니다. 다시 로그인하세요.")
 	}
-	id := strings.ToLower(strings.TrimSpace(in.LoginID))
+	id = strings.ToLower(strings.TrimSpace(in.LoginID))
 	if id == "" || !loginIDRe.MatchString(id) {
-		return "", errors.New("SSO 에서 받은 사용자 아이디가 이상합니다.")
+		return "", "", errors.New("SSO 에서 받은 사용자 아이디가 이상합니다.")
 	}
-	return id, nil
+	return id, in.LoginID, nil
 }
 
 // ssoLenient: 만들어 낸 code 로도 사용자를 돌려주는 SSO 인지 (시험용 목). 그런 SSO 로는 누구나 누구로든 로그인할 수 있다.
@@ -187,7 +192,7 @@ func ssoLenient(c SSOConfig) bool {
 	if c.URL == "" {
 		return false
 	}
-	_, err := ssoExchange(c, "atalk-check-"+randToken(18))
+	_, _, err := ssoExchange(c, "atalk-check-"+randToken(18))
 	return err == nil
 }
 
@@ -212,11 +217,11 @@ func ssoGet(u string, v any) error {
 
 // webLoggedIn 은 확인된 사용자에게 로그인 쿠키를 주고 대화방 화면으로 보낸다 (구글·SSO 공통).
 // 다른 사이트(구글·SSO)에서 넘어온 이동이라 바로 "/" 로 넘기면 SameSite=Strict 쿠키가 실리지 않는다 → 이 페이지에서 다시 이동.
-func (s *Server) webLoggedIn(w http.ResponseWriter, r *http.Request, who, sub string) {
+func (s *Server) webLoggedIn(w http.ResponseWriter, r *http.Request, who, sub string, login *core.Login) {
 	tok := randToken(32)
 	s.remote.mu.Lock()
 	s.loadWebSessions()
-	s.remote.web[hashToken(tok)] = webSession{User: who, Sub: sub, Exp: time.Now().Add(webSessionTTL)}
+	s.remote.web[hashToken(tok)] = webSession{User: who, Sub: sub, Exp: time.Now().Add(webSessionTTL), Login: login}
 	s.saveWebSessions()
 	s.remote.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: webCookie, Value: tok, Path: webCookiePath(r), MaxAge: int(webSessionTTL / time.Second), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})

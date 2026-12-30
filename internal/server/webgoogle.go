@@ -152,7 +152,7 @@ func (s *Server) googleCallback(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
-	s.webVerified(w, r, email, sub)
+	s.webVerified(w, r, email, sub, nil)
 }
 
 // googleExchange 는 인가 코드를 id_token 으로 바꾸고 확인된 이메일(소문자)을 돌려준다.

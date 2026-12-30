@@ -47,7 +47,7 @@ func (wt *webTest) browser() *http.Client {
 // verify 는 구글·SSO 확인이 끝난 시점을 흉내 내고, 받은 쿠키를 브라우저에 넣는다.
 func (wt *webTest) verify(hc *http.Client, id, sub string) string {
 	rec := httptest.NewRecorder()
-	wt.srv.webVerified(rec, httptest.NewRequest("GET", wt.base+"/auth/google/callback", nil), id, sub)
+	wt.srv.webVerified(rec, httptest.NewRequest("GET", wt.base+"/auth/google/callback", nil), id, sub, nil)
 	u, _ := url.Parse(wt.base)
 	hc.Jar.SetCookies(u, rec.Result().Cookies())
 	return rec.Body.String()

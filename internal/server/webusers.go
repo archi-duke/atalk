@@ -354,7 +354,8 @@ func (s *Server) webIdentity(ses webSession) (bool, *WebUser) {
 }
 
 // webVerified 는 본인 확인이 끝난 사람(구글·SSO)을 들여보내거나, 등록되지 않았으면 접속 신청 화면을 보인다.
-func (s *Server) webVerified(w http.ResponseWriter, r *http.Request, id, sub string) {
+// login 은 SSO 로 확인했을 때 그 사람이 쓴 메시지에 붙일 신원 (구글이면 nil).
+func (s *Server) webVerified(w http.ResponseWriter, r *http.Request, id, sub string, login *core.Login) {
 	const (
 		refused = iota
 		in
@@ -400,7 +401,7 @@ func (s *Server) webVerified(w http.ResponseWriter, r *http.Request, id, sub str
 	}
 	switch result {
 	case in:
-		s.webLoggedIn(w, r, id, sub)
+		s.webLoggedIn(w, r, id, sub, login)
 	case waiting:
 		s.webNotice(w, r, "승인을 기다리는 중입니다", id+" 의 접속 신청이 이미 들어가 있습니다. 어드민이 승인한 뒤 다시 로그인하세요.", false)
 	case ask:
