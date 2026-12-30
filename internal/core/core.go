@@ -683,6 +683,9 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 		id := MakeAgentID(in.Kind, sid)
 		now := c.ts()
 		existing, had := c.agents[id]
+		if had && existing.Gateway != in.gateway { // 공용 연결의 카드는 그 연결만, 공용 연결은 자기 카드만
+			return conflict("agent_exists", "다른 연결의 에이전트가 이미 그 id 를 씀: %s", id)
+		}
 
 		var card AgentCard
 		var prevSuccessor string // 돌아온 세션을 이어받았던 세션 (복귀하면 그 자리를 되찾는다)
@@ -717,7 +720,7 @@ func (c *Atalk) Register(in RegisterInput) (res RegisterResult, err error) {
 			card = AgentCard{
 				ID: id, Kind: in.Kind, SessionID: sid,
 				Name: defaultName(&AgentCard{Kind: in.Kind, SessionID: sid}), Capabilities: []string{},
-				Cwd: in.Cwd, RegisteredAt: now, UpdatedAt: now,
+				Cwd: in.Cwd, RegisteredAt: now, UpdatedAt: now, Gateway: in.gateway,
 			}
 			if in.Name != nil && *in.Name != "" {
 				card.Name = *in.Name
@@ -1394,6 +1397,9 @@ func (c *Atalk) CreateRoomWith(agent, roomID, title, description string, maxMess
 			if _, err := c.requireAgent(agent); err != nil {
 				return err
 			}
+			if err := c.gatewayRoomOK(agent, roomID); err != nil {
+				return err
+			}
 		}
 		if !IsValidRoomID(roomID) {
 			return bad("invalid_room_id", "방 ID 는 문자/숫자/-/_ 로 된 1~64자여야 함")
@@ -1568,6 +1574,10 @@ func (c *Atalk) ListRooms(includeClosed bool) (out []RoomView, err error) {
 
 func (c *Atalk) Invite(owner, r, target string) (v RoomView, err error) {
 	err = c.guard(func() error {
+		target, newCard, err := c.gatewayTarget(target, r)
+		if err != nil {
+			return err
+		}
 		// 사람은 닫힌 방에도 초대할 수 있다: 방을 다시 열고(기록은 그대로) 처음 들어오는 에이전트가 방장이 된다
 		room, err := c.requireRoom(r, owner != "")
 		if err != nil {
@@ -1603,7 +1613,7 @@ func (c *Atalk) Invite(owner, r, target string) (v RoomView, err error) {
 				return conflict("already_invited", "%s 는 이미 초대됨", target)
 			}
 		}
-		room.Invites = append(room.Invites, Invite{Agent: target, By: by, At: c.ts(), Status: "pending"})
+		room.Invites = append(room.Invites, Invite{Agent: target, By: by, At: c.ts(), Status: "pending", NewCard: newCard})
 		c.saveRoom(room)
 		if c.autoAccepts(owner, target) {
 			// 같은 PC 안에서 대기 중인 에이전트 → 초대를 바로 수락해 입장시킨다 (이전 세션 자리가 있으면 그 자리로)
@@ -1651,6 +1661,9 @@ func (c *Atalk) RespondInvite(agent, r string, accept bool) (v RoomView, err err
 		if idx < 0 {
 			return notFound("no_invite", "%s 방에서 받은 초대가 없음", r)
 		}
+		if accept && room.Invites[idx].NewCard {
+			return conflict("new_card_required", "이 초대는 새 카드로 들어와야 함: POST /agents 에 invite {agent, room} 을 넣어 이 방용 카드를 등록하세요")
+		}
 		if accept {
 			room.Invites[idx].Status = "accepted"
 		} else {
@@ -1677,6 +1690,9 @@ func (c *Atalk) RequestJoin(agent, r, note string) (v RoomView, err error) {
 			return err
 		}
 		if _, err := c.requireAgent(agent); err != nil {
+			return err
+		}
+		if err := c.gatewayRoomOK(agent, r); err != nil {
 			return err
 		}
 		c.activateLocked(agent) // 입장 명령 = 이 세션을 쓰기 시작함

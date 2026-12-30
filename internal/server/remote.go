@@ -63,10 +63,10 @@ type remoteState struct {
 	mu    sync.Mutex
 	http  *http.Server
 	port  int
-	codes map[string]time.Time // 참여 코드 비밀값 → 만료 시각
+	codes map[string]pairCode // 참여 코드 비밀값 → 만료 시각·공용 연결 이름
 	fails []time.Time
 	// 웹 화면 로그인 (webremote.go)
-	webCodes map[string]time.Time // 웹 로그인 코드 → 만료 시각
+	webCodes map[string]time.Time  // 웹 로그인 코드 → 만료 시각
 	web      map[string]webSession // 로그인 쿠키의 sha256 → 누구·만료 시각 (web_sessions.json)
 }
 
@@ -210,8 +210,15 @@ func (s *Server) startRemoteFromSettings() {
 	}
 }
 
+// pairCode 는 발급한 참여 코드. Gateway 가 있으면 그 이름의 공용 연결을 만드는 데만 쓸 수 있다.
+type pairCode struct {
+	Expires time.Time
+	Gateway string
+}
+
 // NewPairCode 는 참여 코드를 만든다: <비밀값>.<인증서 지문>. 한 번만 쓸 수 있고 10분 뒤 만료된다.
-func (s *Server) NewPairCode() (code string, expires time.Time, err error) {
+// gateway 가 있으면 공용 연결(core/gateway.go)용 코드.
+func (s *Server) NewPairCode(gateway string) (code string, expires time.Time, err error) {
 	_, fp, err := s.remoteCert()
 	if err != nil {
 		return "", time.Time{}, err
@@ -225,19 +232,19 @@ func (s *Server) NewPairCode() (code string, expires time.Time, err error) {
 	s.remote.mu.Lock()
 	defer s.remote.mu.Unlock()
 	if s.remote.codes == nil {
-		s.remote.codes = map[string]time.Time{}
+		s.remote.codes = map[string]pairCode{}
 	}
 	for k, t := range s.remote.codes {
-		if time.Now().After(t) {
+		if time.Now().After(t.Expires) {
 			delete(s.remote.codes, k)
 		}
 	}
-	s.remote.codes[secret] = expires
+	s.remote.codes[secret] = pairCode{expires, gateway}
 	return secret + "." + fp, expires, nil
 }
 
-// usePairCode 는 참여 코드의 비밀값이 맞으면 지우고 true. 틀린 시도가 많으면 잠시 막는다.
-func (s *Server) usePairCode(secret string) error {
+// usePairCode 는 참여 코드의 비밀값이 맞으면 지운다 (용도가 다르면 쓰지 않고 거절). 틀린 시도가 많으면 잠시 막는다.
+func (s *Server) usePairCode(secret, gateway string) error {
 	s.remote.mu.Lock()
 	defer s.remote.mu.Unlock()
 	now := time.Now()
@@ -251,10 +258,13 @@ func (s *Server) usePairCode(secret string) error {
 	if len(recent) >= pairMaxFails {
 		return &core.Error{Status: 429, Code: "too_many_attempts", Message: "참여 코드를 너무 많이 틀림. 잠시 뒤 다시 시도하세요"}
 	}
-	for k, exp := range s.remote.codes {
+	for k, pc := range s.remote.codes {
 		if subtle.ConstantTimeCompare([]byte(k), []byte(strings.ToUpper(secret))) == 1 {
+			if pc.Gateway != gateway {
+				return &core.Error{Status: 409, Code: "wrong_code_use", Message: "용도가 다른 참여 코드 (공용 연결 코드는 그 이름의 --gateway 로만, 보통 코드는 에이전트 연결에만)"}
+			}
 			delete(s.remote.codes, k)
-			if now.After(exp) {
+			if now.After(pc.Expires) {
 				break
 			}
 			return nil
@@ -282,6 +292,16 @@ func LocalAddrs() []string {
 // ───────────────────────── 원격 라우팅 ─────────────────────────
 
 type remoteAgentKey struct{}
+type remoteGatewayKey struct{}
+
+// gatewayHeader 는 공용 연결이 어느 카드로 하는 요청인지 적는 헤더.
+const gatewayHeader = "X-ATalk-Agent"
+
+// remoteGatewayOf 는 요청을 보낸 공용 연결의 이름 (아니면 "").
+func remoteGatewayOf(r *http.Request) string {
+	v, _ := r.Context().Value(remoteGatewayKey{}).(string)
+	return v
+}
 
 func remoteAgentOf(r *http.Request) string {
 	v, _ := r.Context().Value(remoteAgentKey{}).(string)
@@ -298,15 +318,29 @@ func (s *Server) remoteHandler() http.Handler {
 		actor bool // 본문의 agent 를 토큰의 에이전트로 고정
 		open  bool // 오래 열려 있는 요청 (wait, SSE) → 열려 있는 동안 살아 있음
 		mine  bool // 내가 들어가 있는 방만 ({r})
+		conn  bool // 공용 연결이 카드(헤더) 없이도 부를 수 있음
 	}
 	authed := func(pattern string, ru rule, next http.Handler) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			agent := ""
+			agent, gw := "", ""
 			if ok {
 				agent = c.RemoteAgent(strings.TrimSpace(tok))
+				if agent == "" {
+					gw = c.RemoteGateway(strings.TrimSpace(tok))
+				}
 			}
-			if agent == "" {
+			if gw != "" { // 공용 연결: 헤더의 카드로. 그 뒤는 카드 하나짜리 연결과 같다
+				agent = r.Header.Get(gatewayHeader)
+				if agent == "" && !ru.conn {
+					writeErr(w, &core.Error{Status: 400, Code: "agent_required", Message: "공용 연결의 요청에는 " + gatewayHeader + " 헤더(카드 id)가 필요함"})
+					return
+				}
+				if agent != "" && !c.GatewayOwns(gw, agent) {
+					writeErr(w, &core.Error{Status: 403, Code: "forbidden_agent", Message: "공용 연결은 자기가 등록한 카드로만 요청할 수 있음"})
+					return
+				}
+			} else if agent == "" {
 				writeErr(w, &core.Error{Status: 401, Code: "unauthorized", Message: "원격 토큰이 없거나 철회됨 (atalk connect 로 다시 연결하세요)"})
 				return
 			}
@@ -330,7 +364,8 @@ func (s *Server) remoteHandler() http.Handler {
 			} else {
 				c.TouchRemote(agent, 0)
 			}
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), remoteAgentKey{}, agent)))
+			ctx := context.WithValue(context.WithValue(r.Context(), remoteAgentKey{}, agent), remoteGatewayKey{}, gw)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 	pass := func(pattern string, ru rule) { authed(pattern, ru, inner) }
@@ -360,7 +395,7 @@ func (s *Server) remoteHandler() http.Handler {
 			return
 		}
 		secret, _, _ := strings.Cut(strings.TrimSpace(b.Code), ".")
-		if err := s.usePairCode(secret); err != nil {
+		if err := s.usePairCode(secret, ""); err != nil {
 			writeErr(w, err)
 			return
 		}
@@ -376,6 +411,34 @@ func (s *Server) remoteHandler() http.Handler {
 		}
 		writeOK(w, map[string]any{"agent": res.Agent, "token": tok, "inherited_from": res.InheritedFrom, "previous_room": res.PreviousRoom,
 			"machine": map[string]string{"name": m.Name, "os": m.OS}})
+	})
+
+	// 공용 연결: 그 이름으로 발급한 코드로 토큰 하나를 받는다. 카드는 그 토큰으로 POST /agents (core/gateway.go)
+	mux.HandleFunc("POST /remote/gateway", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Code string `json:"code"`
+			Name string `json:"name"`
+		}
+		if err := readBody(r, &b); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if !core.IsValidGateway(b.Name) {
+			writeErr(w, &core.Error{Status: 400, Code: "invalid_gateway", Message: "공용 연결 이름(name)이 필요함"})
+			return
+		}
+		secret, _, _ := strings.Cut(strings.TrimSpace(b.Code), ".")
+		if err := s.usePairCode(secret, b.Name); err != nil {
+			writeErr(w, err)
+			return
+		}
+		tok, err := c.PairGateway(b.Name)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		m := c.Machine()
+		writeOK(w, map[string]any{"gateway": b.Name, "token": tok, "machine": map[string]string{"name": m.Name, "os": m.OS}})
 	})
 
 	// 대기실 (인증 없이, 토큰 대신 에이전트가 만든 비밀값): 코드 없이 접속해 네임카드만 올리고 초대를 기다린다
@@ -451,7 +514,7 @@ func (s *Server) remoteHandler() http.Handler {
 	})
 
 	// 디스커버리: 다른 에이전트의 경로·PID 는 빼고 보낸다
-	fn("GET /agents", rule{}, func(w http.ResponseWriter, r *http.Request) (any, error) {
+	fn("GET /agents", rule{conn: true}, func(w http.ResponseWriter, r *http.Request) (any, error) {
 		a, err := c.ListAgents(r.URL.Query().Get("status"), r.URL.Query().Get("kind"))
 		h := s.viewerHost(r)
 		for i := range a {
@@ -459,16 +522,28 @@ func (s *Server) remoteHandler() http.Handler {
 		}
 		return map[string]any{"agents": a}, err
 	})
-	fn("GET /agents/{id}", rule{}, func(w http.ResponseWriter, r *http.Request) (any, error) {
+	fn("GET /agents/{id}", rule{conn: true}, func(w http.ResponseWriter, r *http.Request) (any, error) {
 		a, err := c.GetAgent(r.PathValue("id"))
 		forRemote(&a, s.viewerHost(r))
 		return map[string]any{"agent": a}, err
 	})
 	// 다시 등록 (세션 시작·복귀): 내 카드만, 다른 PC 로
-	fn("POST /agents", rule{}, func(w http.ResponseWriter, r *http.Request) (any, error) {
-		var in core.RegisterInput
-		if err := readBody(r, &in); err != nil {
+	fn("POST /agents", rule{conn: true}, func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct {
+			core.RegisterInput
+			Invite *core.GatewayInvite `json:"invite"` // 공용 연결: 이 초대로 들어가는 방용 카드
+		}
+		if err := readBody(r, &b); err != nil {
 			return nil, err
+		}
+		in := b.RegisterInput
+		if gw := remoteGatewayOf(r); gw != "" {
+			res, err := c.GatewayRegister(gw, in, b.Invite)
+			if err != nil {
+				return nil, err
+			}
+			forRemote(&res.Agent, res.Agent.Host.ID)
+			return res, nil
 		}
 		me := remoteAgentOf(r)
 		if in.SessionID == "" || core.MakeAgentID(in.Kind, in.SessionID) != me {
@@ -486,10 +561,17 @@ func (s *Server) remoteHandler() http.Handler {
 		forRemote(&res.Agent, s.viewerHost(r))
 		return res, err
 	})
+	// 공용 연결이 자기 카드를 내린다 (방에 있으면 나옴)
+	fn("DELETE /agents/{id}", rule{conn: true}, func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return map[string]any{}, c.GatewayRemove(remoteGatewayOf(r), r.PathValue("id"))
+	})
 	// 원격 에이전트가 자기 PC 에서 띄운 협업 세션(atalk spawn)을 이 데몬에 등록 → 새 세션의 토큰. 띄운 에이전트의 방에 바로 들어감
 	fn("POST /remote/spawn", rule{}, func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
 			Card core.RegisterInput `json:"card"`
+		}
+		if remoteGatewayOf(r) != "" { // 초대 없이 방에 들어가는 길이므로
+			return nil, &core.Error{Status: 403, Code: "forbidden_agent", Message: "공용 연결은 POST /agents 로만 카드를 등록할 수 있음"}
 		}
 		if err := readBody(r, &b); err != nil {
 			return nil, err
@@ -501,7 +583,10 @@ func (s *Server) remoteHandler() http.Handler {
 		forRemote(&res.Agent, s.viewerHost(r))
 		return map[string]any{"agent": res.Agent, "token": tok}, nil
 	})
-	fn("POST /remote/disconnect", rule{}, func(w http.ResponseWriter, r *http.Request) (any, error) {
+	fn("POST /remote/disconnect", rule{conn: true}, func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if gw := remoteGatewayOf(r); gw != "" {
+			return map[string]any{}, c.RevokeGateway(gw)
+		}
 		return map[string]any{}, c.RevokeRemote(remoteAgentOf(r))
 	})
 	pass("PATCH /agents/{id}", rule{self: true})
@@ -514,7 +599,7 @@ func (s *Server) remoteHandler() http.Handler {
 	pass("GET /agents/{id}/gate", rule{self: true})
 	pass("GET /agents/{id}/wait", rule{self: true, open: true})
 	pass("GET /agents/{id}/stream", rule{self: true, open: true})
-	pass("GET /names", rule{})
+	pass("GET /names", rule{conn: true})
 	pass("GET /passkeys/status", rule{}) // 이 PC 가 패스키 확인을 쓰는지 (atalk verified)
 
 	// 대화방
@@ -599,6 +684,7 @@ func (s *Server) remoteAdminRoutes(h func(string, handler)) {
 			}
 		}
 		conns, err := c.RemoteConns()
+		gws, _ := c.Gateways()
 		lobby := []core.AgentView{}
 		if all, e := c.ListAgents("", ""); e == nil {
 			for _, a := range all {
@@ -608,7 +694,7 @@ func (s *Server) remoteAdminRoutes(h func(string, handler)) {
 			}
 		}
 		return map[string]any{"enabled": s.RemotePort() > 0, "port": s.RemotePort(), "saved_port": st.Port, "fingerprint": fp,
-			"addresses": LocalAddrs(), "connections": conns, "lobby_enabled": !st.NoLobby, "lobby": lobby}, err
+			"addresses": LocalAddrs(), "connections": conns, "gateways": gws, "lobby_enabled": !st.NoLobby, "lobby": lobby}, err
 	}
 	h("PUT /admin/remote/lobby", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		var b struct {
@@ -662,11 +748,23 @@ func (s *Server) remoteAdminRoutes(h func(string, handler)) {
 		}
 		return status()
 	})
+	h("DELETE /admin/remote/gateways/{name}", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return map[string]any{}, c.RevokeGateway(r.PathValue("name"))
+	})
 	h("POST /admin/remote/code", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		var b struct {
+			Gateway string `json:"gateway"` // 있으면 그 이름의 공용 연결용 코드
+		}
+		if err := readBody(r, &b); err != nil {
+			return nil, err
+		}
+		if b.Gateway != "" && !core.IsValidGateway(b.Gateway) {
+			return nil, &core.Error{Status: 400, Code: "invalid_gateway", Message: "공용 연결 이름은 소문자/숫자/- 로 된 1~32자여야 함"}
+		}
 		if s.RemotePort() == 0 {
 			return nil, &core.Error{Status: 409, Code: "remote_off", Message: "원격 포트가 꺼져 있음 (atalk remote on)"}
 		}
-		code, exp, err := s.NewPairCode()
+		code, exp, err := s.NewPairCode(b.Gateway)
 		if err != nil {
 			return nil, err
 		}

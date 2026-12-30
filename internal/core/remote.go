@@ -26,6 +26,7 @@ const AwayHeartbeatLost = "heartbeat_lost"
 // RemoteToken 은 발급한 원격 토큰 (키 = 토큰의 sha256).
 type RemoteToken struct {
 	Agent     string `json:"agent"`
+	Gateway   string `json:"gateway,omitempty"` // 공용 연결의 토큰이면 그 이름 (Agent 는 "")
 	CreatedAt string `json:"created_at"`
 }
 
