@@ -580,6 +580,11 @@
     </nav>
     <div class="body">
       <div class="pane" data-p="general">
+        <section id="loginSec" hidden>
+          <h3>로그인</h3>
+          <p class="note" id="loginWho"></p>
+          <button type="button" class="btn2" id="logoutBtn">로그아웃</button> <button type="button" class="btn2" id="ssoBtn" hidden></button>
+        </section>
         <section>
           <h3>이 PC</h3>
           <label class="f"><span>PC 이름</span><input type="text" id="sMachine" maxlength="40"></label>
@@ -2329,6 +2334,21 @@ $("#showNotes").onchange = (e) => { showNotes = e.target.checked; localSet("atal
 
 // ───────── 설정 ─────────
 const dlg = $("#settings");
+// 원격 웹으로 들어온 사람의 로그인 (이 PC 의 화면에는 없음)
+if (window.ATALK_LOGIN) {
+  const l = window.ATALK_LOGIN, how = { google: "구글", sso: "SSO", code: "1회용 코드" }[l.by] || l.by;
+  $("#loginSec").hidden = false;
+  $("#loginWho").textContent = (l.user ? l.user + " (" + how + ")" : how) + " 로 로그인했습니다. " + (l.named ? "보내는 메시지에 SSO 아이디가 붙습니다." : "보내는 메시지에 SSO 아이디가 붙지 않습니다.");
+  $("#logoutBtn").onclick = async () => {
+    const r = await fetch("/logout", { method: "POST" }).catch(() => null);
+    if (r && r.ok) location.href = BASE + "/login"; else alert("로그아웃하지 못했습니다. 다시 시도하세요.");
+  };
+  if (l.sso && !l.named) {
+    $("#ssoBtn").hidden = false;
+    $("#ssoBtn").textContent = l.sso + "로 다시 로그인";
+    $("#ssoBtn").onclick = () => { location.href = BASE + "/auth/sso"; };
+  }
+}
 let info = null, cfg = null;
 const fmtBytes = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(n ? 1 : 0, Math.round(n / 1024)) + " KB");
 document.querySelectorAll("#stabs button").forEach((b) => (b.onclick = () => {
