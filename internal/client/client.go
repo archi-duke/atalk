@@ -439,6 +439,24 @@ func (c *Client) DeleteRoom(room string) (string, error) {
 	return out.Trash, err
 }
 
+// TrashList 는 휴지통(지운 방) 목록.
+func (c *Client) TrashList() ([]core.TrashEntry, error) {
+	var out struct {
+		Trash []core.TrashEntry `json:"trash"`
+	}
+	err := c.call("GET", "/trash", nil, &out, 0)
+	return out.Trash, err
+}
+
+// RestoreRoom 은 휴지통의 방을 되살린다.
+func (c *Client) RestoreRoom(id int64) (core.RoomView, error) {
+	var out struct {
+		Room core.RoomView `json:"room"`
+	}
+	err := c.call("POST", fmt.Sprintf("/trash/%d/restore", id), nil, &out, 0)
+	return out.Room, err
+}
+
 func (c *Client) Invite(agent, room, target string) error {
 	return c.call("POST", "/rooms/"+esc(room)+"/invites", map[string]string{"agent": agent, "target": target}, nil, 0)
 }

@@ -699,6 +699,8 @@
         <section>
           <h3>휴지통 (삭제한 대화방)</h3>
           <div class="f"><span id="sTrash"></span><button type="button" class="btn2" id="sTrashEmpty">지금 비우기</button></div>
+          <div id="sTrashList" class="trashlist"></div>
+          <p class="note">되살린 방은 방장 없이 돌아오고, 처음 들어오는 에이전트가 방장이 됩니다. 지운 방의 ID 는 새 방에 다시 쓰지 않습니다 (새 방은 언제나 예전 방과 상관없는 새 방).</p>
           <div class="f"><span>보관 기간</span><input type="number" id="sTrashDays" min="1" placeholder="30"> 일
             <label><input type="checkbox" id="sTrashOff"> 자동으로 비우지 않음</label></div>
         </section>
@@ -1706,13 +1708,14 @@ async function send(method, url, body) {
 }
 $("#newRoom").onsubmit = async (e) => {
   e.preventDefault();
-  const title = $("#nrTitle").value.trim(), id = $("#nrId").value.trim() || slug(title), agent = $("#nrOwner").value;
+  // ID 를 직접 고치지 않았으면 서버가 제목으로 정한다 (지운 방이 쓰던 ID 는 피해 새 ID)
+  const title = $("#nrTitle").value.trim(), id = idEdited ? $("#nrId").value.trim() : "", agent = $("#nrOwner").value;
   $("#nrErr").textContent = "";
   try {
-    await send("POST", "/rooms", { agent, room_id: id, title, description: $("#nrDesc").value.trim() });
+    const res = await send("POST", "/rooms", { agent, room_id: id, title, description: $("#nrDesc").value.trim() });
     $("#newRoom").hidden = true;
     await loadSide();
-    openRoom(id);
+    openRoom(res.room.room_id);
   } catch (err) { $("#nrErr").textContent = String(err.message || err); }
 };
 
@@ -2051,7 +2054,7 @@ $("#rulesGrants").addEventListener("click", async (e) => {
 $("#mDelete").onclick = async () => {
   $("#menu").hidden = true;
   const r = chat.room;
-  if (!confirm("'" + (r.title || r.room_id) + "' 방을 삭제할까요?\n\n멤버 " + r.members.length + "명은 모두 방에서 나옵니다.\n대화 기록은 지워지지 않고 데이터 폴더의 trash/ 로 옮겨집니다.")) return;
+  if (!confirm("'" + (r.title || r.room_id) + "' 방을 삭제할까요?\n\n멤버 " + r.members.length + "명은 모두 방에서 나옵니다.\n방과 대화 기록은 휴지통으로 가고, 설정 › 데이터 › 휴지통에서 되살릴 수 있습니다.")) return;
   try {
     await send("DELETE", "/rooms/" + encodeURIComponent(r.room_id));
     selected = null; chat = null;
@@ -2495,6 +2498,7 @@ async function openSettings() {
   $("#sTrash").textContent = "삭제한 방 " + info.trash_count + "개 · " + fmtBytes(info.trash_bytes);
   $("#sTrashEmpty").disabled = !info.trash_count;
   numField(cfg.trash_retention_days, "#sTrashDays", "#sTrashOff");
+  loadTrash();
   // 정보
   $("#sInfo").innerHTML = "데몬 PID " + info.pid + " · 포트 " + info.port + "<br>데이터 폴더: " + esc(info.root) + "<br>설정 폴더(위치 파일 root.txt, port.txt): " + esc(info.config_dir) +
     (info.env_root || info.env_port ? "<br>환경 변수: " + esc([info.env_root && "ATALK_ROOT=" + info.env_root, info.env_port && "ATALK_PORT=" + info.env_port].filter(Boolean).join(", ")) : "");
@@ -2537,6 +2541,24 @@ $("#sPortApply").onclick = async () => {
 };
 
 // 휴지통
+async function loadTrash() {
+  const box = $("#sTrashList");
+  try {
+    const list = (await j("/trash")).trash || [];
+    box.innerHTML = list.map((e) => '<div class="f"><span>' + esc(e.title || e.room_id) + ' <span class="when">' + esc(e.room_id) + " · 메시지 " + e.messages + " · " + esc(new Date(e.deleted_at).toLocaleString()) + ' 지움</span></span><button type="button" class="btn2" data-restore="' + e.id + '">되살리기</button></div>').join("");
+  } catch (err) { box.textContent = String(err.message || err); }
+}
+$("#sTrashList").onclick = async (e) => {
+  const b = e.target.closest("[data-restore]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await send("POST", "/trash/" + b.dataset.restore + "/restore");
+    $("#setMsg").textContent = "'" + (r.room.title || r.room.room_id) + "' 방을 되살렸습니다 (" + r.room.room_id + ")";
+    await loadTrash();
+    loadSide();
+  } catch (err) { $("#setMsg").textContent = err.message; b.disabled = false; }
+};
 $("#sTrashEmpty").onclick = async () => {
   if (!confirm("삭제한 대화방 " + info.trash_count + "개의 기록을 완전히 지웁니다. 되살릴 수 없습니다. 계속할까요?")) return;
   try { const r = await send("POST", "/admin/trash/empty"); $("#sTrash").textContent = r.removed + "개 지움"; $("#sTrashEmpty").disabled = true; }

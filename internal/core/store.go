@@ -9,6 +9,7 @@ package core
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 
@@ -47,6 +48,10 @@ type Store interface {
 
 	TrashRoom(r *Room, at string) int64
 	TrashInfo() (count int, bytes int64)
+	TrashList() []TrashEntry
+	TrashHas(roomID string) bool // 휴지통에 그 방 ID 로 지운 방이 있는가 (방 ID 를 다시 쓰지 않게)
+	// RestoreTrash 는 휴지통의 방을 roomID 로 되살린다: 방 정보를 돌려주고 메시지·처리 기록을 다시 그 방 것으로 붙인다.
+	RestoreTrash(id int64, roomID string) (r *Room, lastSeq int, err error)
 	EmptyTrash(before string) int // before 가 "" 이면 전부, 아니면 deleted_at < before 인 것
 
 	BackupTo(path string) error // 일관된 복사본 (VACUUM INTO)
@@ -419,6 +424,68 @@ func (s *sqliteStore) TrashInfo() (count int, bytes int64) {
 	var mb int64
 	must(tx.QueryRow("SELECT COALESCE(SUM(LENGTH(data)), 0) FROM messages WHERE trash_id > 0").Scan(&mb))
 	return count, bytes + mb
+}
+
+// TrashEntry 는 휴지통의 지운 방 하나.
+type TrashEntry struct {
+	ID        int64  `json:"id"`
+	RoomID    string `json:"room_id"`
+	Title     string `json:"title"`
+	CreatedAt string `json:"created_at"`
+	DeletedAt string `json:"deleted_at"`
+	Messages  int    `json:"messages"`
+}
+
+func (s *sqliteStore) TrashList() []TrashEntry {
+	rows, err := s.x().Query(`SELECT t.id, t.room_id, t.deleted_at, t.room,
+		(SELECT COUNT(*) FROM messages m WHERE m.trash_id = t.id) FROM trash t ORDER BY t.id DESC`)
+	must(err)
+	defer rows.Close()
+	out := []TrashEntry{}
+	for rows.Next() {
+		var e TrashEntry
+		var d string
+		must(rows.Scan(&e.ID, &e.RoomID, &e.DeletedAt, &d, &e.Messages))
+		var r Room
+		if json.Unmarshal([]byte(d), &r) == nil {
+			e.Title, e.CreatedAt = r.Title, r.CreatedAt
+		}
+		out = append(out, e)
+	}
+	must(rows.Err())
+	return out
+}
+
+func (s *sqliteStore) TrashHas(roomID string) bool {
+	var n int
+	must(s.x().QueryRow("SELECT COUNT(*) FROM trash WHERE room_id = ?", roomID).Scan(&n))
+	return n > 0
+}
+
+func (s *sqliteStore) RestoreTrash(id int64, roomID string) (*Room, int, error) {
+	var d string
+	if err := s.x().QueryRow("SELECT room FROM trash WHERE id = ?", id).Scan(&d); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, 0, notFound("trash_not_found", "휴지통에 없음: #%d", id)
+		}
+		must(err)
+	}
+	var r Room
+	if err := json.Unmarshal([]byte(d), &r); err != nil {
+		return nil, 0, err
+	}
+	old := r.RoomID
+	r.RoomID = roomID
+	if old != roomID { // 다른 ID 로 되살리면 메시지 본문의 방 이름도 바꾼다
+		s.exec("UPDATE messages SET room = ?, data = json_set(data, '$.room', ?) WHERE trash_id = ?", roomID, roomID, id)
+		s.exec("UPDATE logs SET room = ? WHERE trash_id = ?", roomID, id)
+	}
+	s.exec("UPDATE messages SET trash_id = 0 WHERE trash_id = ?", id)
+	s.exec("UPDATE logs SET trash_id = 0 WHERE trash_id = ?", id)
+	s.exec("DELETE FROM trash WHERE id = ?", id)
+	var last int
+	must(s.x().QueryRow("SELECT COALESCE(MAX(seq), 0) FROM messages WHERE trash_id = 0 AND room = ?", roomID).Scan(&last))
+	return &r, last, nil
 }
 
 func (s *sqliteStore) EmptyTrash(before string) int {

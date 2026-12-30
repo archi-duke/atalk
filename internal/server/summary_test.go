@@ -83,11 +83,11 @@ func TestSummaries(t *testing.T) {
 	if _, err := s.Core.SetConfig(core.Config{}); err != nil {
 		t.Fatal(err)
 	}
-	// 방을 지우고 같은 이름으로 다시 만들면 옛 요약이 붙지 않음
+	// 방을 지웠다가 휴지통에서 되살려도 옛 요약은 붙지 않음 (요약은 다시 만듦)
 	if _, err := s.Core.DeleteRoom("r"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Core.CreateRoom(id, "r", "", 0); err != nil {
+	if _, err := s.Core.RestoreRoom(s.Core.TrashList()[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, done, err := s.Core.SummaryInput("r", []int{long.Seq}); err != nil || len(done) != 0 {
