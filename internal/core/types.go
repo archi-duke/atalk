@@ -39,6 +39,8 @@ type AgentCard struct {
 	// 같은 에이전트를 같은 방에 다시 초대하면 이 세션이 들어온다 (세션 하나 = 방 하나를 지키면서 여러 방에 참여)
 	CloneOf   string `json:"clone_of,omitempty"`
 	CloneRoom string `json:"clone_room,omitempty"`
+	// Gateway 는 이 카드를 등록한 공용 연결의 이름 (gateway.go). 그 연결만 이 카드로 움직일 수 있다
+	Gateway string `json:"gateway,omitempty"`
 	// Headless 는 창 없이 도는 세션: 메시지가 오면 데몬이 한 턴씩 실행한다 (claude -p --resume). 턴 사이에는 프로세스가 없어 PID 를 두지 않는다
 	Headless bool `json:"headless,omitempty"`
 	// HeadlessMode 는 헤드리스 턴의 권한 모드 (--permission-mode). 헤드리스로 바꿀 때 CLI 에서 쓰던 모드를 이어받고, 에이전트 목록에서 바꿀 수 있다.
@@ -94,6 +96,8 @@ type Invite struct {
 	By     string `json:"by"`
 	At     string `json:"at"`
 	Status string `json:"status"` // pending | accepted | declined | cancelled
+	// NewCard: 공용 연결의 대표 카드(Agent)가 받은 초대 — 커넥터가 이 방용 카드를 새로 등록해 들어온다 (gateway.go)
+	NewCard bool `json:"new_card,omitempty"`
 }
 
 type JoinRequest struct {
@@ -352,6 +356,8 @@ type RegisterInput struct {
 	Headless bool `json:"headless,omitempty"`
 	// Window: 다른 PC 의 창(프로세스)이 등록함 — 원격 연결은 PID 를 보내지 않으므로, 헤드리스 표시를 풀 근거로 이것만 보낸다
 	Window bool `json:"window,omitempty"`
+	// gateway: 공용 연결이 등록함 (요청 본문으로는 정할 수 없음)
+	gateway string
 }
 
 type RegisterResult struct {

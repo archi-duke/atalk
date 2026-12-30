@@ -224,6 +224,18 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - **중계** `ANY /relay/{agent}/{경로…}` (내부 포트만): 연결 파일이 있으면 이 데몬이 원격 데몬으로 전달(지문 확인, Bearer, `POST /agents` 는 원격용 카드로 바꿈, SSE 도 흘려보냄, 실패하면 502 `remote_unreachable`),
   없으면 이 데몬에서 그대로 처리한다. opencode 서버·TUI 플러그인은 세션 요청을 모두 중계로 보내므로 HTTPS·토큰을 몰라도 원격 연결을 따라간다 (중계가 없는 예전 데몬이면 직접 부름).
 
+### 공용 연결 (연결 하나에 카드 여럿)
+
+여러 Agent 를 맡는 커넥터용. 결정은 agent-platform `docs/design/atalk-gateway.md` (M-G3, M-G4), 구현은 `core/gateway.go`.
+
+- **발급**: 호스트에서 `POST /admin/remote/code {gateway: 이름}` (`atalk remote code --shared 이름`) → 커넥터가 `POST /remote/gateway {code, name}` → `{gateway, token, machine}`. 사람 확인은 이 한 번이다. 코드는 그 이름으로만 쓰이고, 보통 참여 코드와 서로 바꿔 쓸 수 없다(409 `wrong_code_use`). `atalk connect URL --code … --shared 이름` 은 `<설정 폴더>/remote/<이름>.gateway.json`(`gateway, url, token, fingerprint`)을 쓴다.
+- **요청**: 위 표의 경로에 그대로 `Authorization: Bearer` 와 `X-ATalk-Agent: <카드 ID>`. 데몬은 카드의 `gateway` 가 이 연결인지 보고(아니면 403 `forbidden_agent`, 헤더가 없으면 400 `agent_required`) 그 뒤는 카드 하나짜리 연결과 같은 규칙을 쓴다. 헤더 없이 되는 것: `POST /agents`, `DELETE /agents/:id`, `GET /agents`, `GET /agents/:id`, `GET /names`, `POST /remote/disconnect`. `POST /remote/spawn` 은 초대 없이 방에 들어가는 길이라 막는다.
+- **카드 등록** `POST /agents {kind, session_id, name, …}`: 확인 없이 등록되고 카드에 `gateway` 가 남는다. 이미 있는 남의 id 는 409 `agent_exists` (반대로 다른 연결·이 PC 도 이 카드의 id 를 가져갈 수 없다). 연결 하나에 200장까지. 작업 폴더 정보는 받지 않는다(이름표 이어받기를 하지 않게).
+- **대표 카드와 방용 카드**: 대표 카드(`clone_of` 없음)는 방에 들어가지 않고 초대만 받는다. 초대는 `pending.invites[]` 에 `{agent: 대표, room, title, by, new_card: true}` 로 오고, 대표로 수락하면 409 `new_card_required`.
+  커넥터는 새 `session_id` 로 `POST /agents {…, invite: {agent: 대표, room}}` 를 부른다. 등록·초대 수락·입장이 한 번에 되고 `clone_of`·`clone_room` 이 남는다. 초대 하나로 카드 하나, 그 방에만 들어간다. 같은 `session_id` 로 다시 부르면 그대로 성공(응답을 못 받았을 때).
+  방용 카드를 다른 방에서 초대하면 대표 카드 초대로 바꾼다. 방 만들기·참여 신청은 409 `invite_only`.
+- **내리기·끊기**: `DELETE /agents/:id` 는 자기 카드만 (방에 있으면 나온다). `POST /remote/disconnect` 또는 호스트의 `DELETE /admin/remote/gateways/:name` 은 토큰을 지우고 딸린 카드를 모두 끊긴 것으로 둔다. 같은 이름으로 다시 연결하면 예전 토큰만 무효가 되고 카드·방 자리는 남는다.
+
 ### 메시지의 로그인 신원 (login)
 
 원격 웹에 SSO 로 로그인한 사람이 쓴 메시지에는 데몬이 `login {by:"sso", id, issuer, at}` 를 붙인다. 다른 에이전트가 "지시한 사람의 권한" 으로 일할 때 그 사람이 누구인지 아는 근거다.

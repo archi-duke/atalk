@@ -1842,13 +1842,13 @@ $("#mDesc").onclick = async () => {
   catch (err) { alert("바꾸지 못함: " + (err.message || err)); }
 };
 // 다른 방에 있는 이 PC 에이전트 → 초대하면 방별 세션 (clone.go)
-const cloneInvite = (a) => a.local && a.room && a.room !== chat.room.room_id && !a.lobby;
+const cloneInvite = (a) => a.gateway || (a.local && a.room && a.room !== chat.room.room_id && !a.lobby);
 async function renderInvite() {
   const r = (await j("/rooms/" + encodeURIComponent(chat.room.room_id))).room;
   const members = new Set(r.members.map((m) => m.agent));
   const pendingInv = (r.invites || []).filter((i) => i.status === "pending");
   const invited = new Set(pendingInv.map((i) => i.agent));
-  const cands = Object.values(agents).filter((a) => a.status !== "offline" && !members.has(a.id));
+  const cands = Object.values(agents).filter((a) => a.status !== "offline" && !members.has(a.id) && !(a.gateway && a.clone_of)); // 공용 연결은 대표 카드만 초대
   const ST = { in_room: "다른 방에 있음", away: "자리 비움", waiting: "대기" };
   $("#invList").innerHTML = cands.map((a) =>
     '<div class="irow"><span class="ist ' + (a.status === "waiting" ? "ok" : "warn") + '">' + esc([...a.name][0] || "?") + "</span><div><b>" + esc(a.name) + "</b>" +
@@ -1870,7 +1870,7 @@ async function renderInvite() {
     return act(async (t) => {
       const res = await send("POST", "/rooms/" + room + "/invites", { target: t.dataset.inv });
       return res.spawned ? nameOf(t.dataset.inv) + " 의 방별 세션을 새로 만들었습니다. 곧 들어와 인사합니다."
-        : res.reused ? "전에 이 방에 만든 " + nameOf(res.clone) + " 세션이 다시 들어옵니다." : "";
+        : agents[t.dataset.inv]?.gateway ? nameOf(t.dataset.inv) + " 을(를) 초대했습니다. 이 방 전용 카드가 새로 들어와 인사합니다." : res.reused ? "전에 이 방에 만든 " + nameOf(res.clone) + " 세션이 다시 들어옵니다." : "";
     })(e);
   }));
   $("#reqList").querySelectorAll("[data-ok]").forEach((b) => (b.onclick = act((t) => send("POST", "/rooms/" + room + "/requests/respond", { target: t.dataset.ok, approve: true }))));

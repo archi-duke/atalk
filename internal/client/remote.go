@@ -73,7 +73,7 @@ func Conns() []*RemoteConn {
 	var out []*RemoteConn
 	files, _ := filepath.Glob(filepath.Join(paths.RemoteConnDir(), "*.json"))
 	for _, f := range files {
-		if strings.HasSuffix(f, ".lobby.json") {
+		if strings.HasSuffix(f, ".lobby.json") || strings.HasSuffix(f, ".gateway.json") {
 			continue
 		}
 		b, err := os.ReadFile(f)
@@ -217,14 +217,15 @@ func Pair(p PairInput) (*RemoteConn, core.AgentView, error) {
 // ── 호스트 PC 의 원격 포트 관리 (로컬 데몬 관리 API) ──
 
 type RemoteStatus struct {
-	Enabled     bool              `json:"enabled"`
-	Port        int               `json:"port"`
-	SavedPort   int               `json:"saved_port"`
-	Fingerprint string            `json:"fingerprint"`
-	Addresses   []string          `json:"addresses"`
-	Connections []core.RemoteConn `json:"connections"`
-	LobbyOn     bool              `json:"lobby_enabled"`
-	Lobby       []core.AgentView  `json:"lobby"`
+	Enabled     bool               `json:"enabled"`
+	Port        int                `json:"port"`
+	SavedPort   int                `json:"saved_port"`
+	Fingerprint string             `json:"fingerprint"`
+	Addresses   []string           `json:"addresses"`
+	Connections []core.RemoteConn  `json:"connections"`
+	Gateways    []core.GatewayConn `json:"gateways"`
+	LobbyOn     bool               `json:"lobby_enabled"`
+	Lobby       []core.AgentView   `json:"lobby"`
 }
 
 func (c *Client) RemoteStatus() (st RemoteStatus, err error) {
@@ -243,9 +244,16 @@ type PairCode struct {
 	URLs      []string `json:"urls"`
 }
 
-func (c *Client) NewPairCode() (pc PairCode, err error) {
-	err = c.call("POST", "/admin/remote/code", map[string]any{}, &pc, 0)
+func (c *Client) NewPairCode() (pc PairCode, err error) { return c.NewGatewayCode("") }
+
+// NewGatewayCode 는 그 이름의 공용 연결용 코드 (gateway.go).
+func (c *Client) NewGatewayCode(name string) (pc PairCode, err error) {
+	err = c.call("POST", "/admin/remote/code", map[string]any{"gateway": name}, &pc, 0)
 	return
+}
+
+func (c *Client) RevokeGateway(name string) error {
+	return c.call("DELETE", "/admin/remote/gateways/"+esc(name), nil, nil, 0)
 }
 
 func (c *Client) RevokeRemote(agent string) error {
