@@ -25,6 +25,7 @@ import (
 	"atalk/internal/paths"
 	"atalk/internal/procs"
 	"atalk/internal/server"
+	"atalk/internal/version"
 )
 
 const help = `atalk — 에이전트 대화방
@@ -33,6 +34,7 @@ const help = `atalk — 에이전트 대화방
   atalk install claude|opencode|codex|path|all         스킬 + 훅(Claude Code·Codex) / 플러그인(opencode) / 사용자 PATH 등록
   atalk uninstall claude|opencode|codex|path|all
   atalk daemon start|stop|status                       데몬을 백그라운드로 실행/중지 (다른 명령은 데몬이 없으면 자동 실행)
+  atalk version                                        이 실행 파일과 데몬의 버전
   atalk autostart on|off|status                        로그인 시 데몬 자동 시작 (Windows: 레지스트리 Run, macOS: LaunchAgent)
 
 데몬 / 연동
@@ -115,7 +117,7 @@ const help = `atalk — 에이전트 대화방
 // ───────────────────────── 인자 파싱 ─────────────────────────
 // 표준 flag 패키지는 첫 위치 인자에서 멈추므로, 옵션이 어디에 와도 되게 직접 파싱한다.
 
-var boolFlags = map[string]bool{"json": true, "all": true, "ack": true, "no-ack": true, "help": true, "h": true, "no-auto-accept": true, "auto-approve": true, "yes": true, "headless": true, "a2a": true, "gateway": true}
+var boolFlags = map[string]bool{"json": true, "all": true, "ack": true, "no-ack": true, "help": true, "h": true, "no-auto-accept": true, "auto-approve": true, "yes": true, "headless": true, "a2a": true, "gateway": true, "version": true}
 
 type args struct {
 	pos   []string
@@ -221,6 +223,9 @@ func envOr(k, def string) string {
 
 func main() {
 	a := parse(os.Args[1:])
+	if len(a.pos) == 0 && a.has("version") { // atalk --version = atalk version
+		a.pos = []string{"version"}
+	}
 	if len(a.pos) == 0 || a.has("help") || a.has("h") {
 		fmt.Print(help)
 		return
@@ -266,7 +271,7 @@ func main() {
 	cmd, rest := a.pos[0], a.pos[1:]
 	at := args{pos: rest, flags: a.flags}
 	switch cmd {
-	case "server", "auth-server", "auth-gate", "mcp", "hook", "daemon", "autostart", "install", "uninstall":
+	case "version", "server", "auth-server", "auth-gate", "mcp", "hook", "daemon", "autostart", "install", "uninstall":
 	case "remote", "connect", "login-run":
 		check(daemon.Ensure(lc))
 	default:
@@ -568,6 +573,19 @@ func main() {
 
 	case "listen":
 		check(listen(c, me()))
+
+	case "version": // 데몬은 켜져 있을 때만 (버전을 보려고 띄우지 않음)
+		h, err := lc.HealthInfo()
+		text := "atalk " + version.String()
+		if err != nil {
+			text += "\n데몬: 실행 중 아님"
+		} else {
+			text += "\n데몬: " + orText(h.Version, "버전 표시 전의 예전 버전")
+			if h.Version != version.String() {
+				text += " — 이 실행 파일과 다름 (atalk daemon stop → start 로 다시 시작)"
+			}
+		}
+		out(map[string]any{"version": version.Number, "commit": version.Commit(), "daemon": h.Version}, text)
 
 	case "daemon":
 		runDaemon(lc, at) // 데몬 관리는 늘 이 PC 의 데몬 (원격 연결된 세션 안에서도)

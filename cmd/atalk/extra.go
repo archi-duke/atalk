@@ -71,18 +71,18 @@ func runDaemon(c *client.Client, a args) {
 	switch a.arg(0, "start|stop|status") {
 	case "start":
 		if h, err := c.HealthInfo(); err == nil {
-			fmt.Printf("이미 실행 중: %s (pid %d, 데이터 %s)\n", c.Base, h.Pid, h.Root)
+			fmt.Printf("이미 실행 중: %s (%s, pid %d, 데이터 %s)\n", c.Base, orText(h.Version, "예전 버전"), h.Pid, h.Root)
 			return
 		}
 		check(daemon.Ensure(c))
 		h, _ := c.HealthInfo()
-		fmt.Printf("데몬 시작: %s (pid %d, 데이터 %s)\n", c.Base, h.Pid, h.Root)
+		fmt.Printf("데몬 시작: %s (%s, pid %d, 데이터 %s)\n", c.Base, h.Version, h.Pid, h.Root)
 	case "stop":
 		check(daemon.Stop(c))
 		fmt.Println("데몬 중지")
 	case "status":
 		if h, err := c.HealthInfo(); err == nil {
-			fmt.Printf("실행 중: %s (pid %d, 데이터 %s)\n", c.Base, h.Pid, h.Root)
+			fmt.Printf("실행 중: %s (%s, pid %d, 데이터 %s)\n", c.Base, orText(h.Version, "예전 버전"), h.Pid, h.Root)
 		} else {
 			fmt.Printf("실행 중 아님 (%s)\n", c.Base)
 		}

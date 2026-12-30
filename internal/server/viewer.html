@@ -2496,7 +2496,7 @@ async function openSettings() {
   $("#sTrashEmpty").disabled = !info.trash_count;
   numField(cfg.trash_retention_days, "#sTrashDays", "#sTrashOff");
   // 정보
-  $("#sInfo").innerHTML = "데몬 PID " + info.pid + " · 포트 " + info.port + "<br>데이터 폴더: " + esc(info.root) + "<br>설정 폴더(위치 파일 root.txt, port.txt): " + esc(info.config_dir) +
+  $("#sInfo").innerHTML = "<b>ATalk " + esc(info.version) + "</b><br>데몬 PID " + info.pid + " · 포트 " + info.port + "<br>데이터 폴더: " + esc(info.root) + "<br>설정 폴더(위치 파일 root.txt, port.txt): " + esc(info.config_dir) +
     (info.env_root || info.env_port ? "<br>환경 변수: " + esc([info.env_root && "ATALK_ROOT=" + info.env_root, info.env_port && "ATALK_PORT=" + info.env_port].filter(Boolean).join(", ")) : "");
   dlg.showModal();
 }

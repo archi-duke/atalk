@@ -147,7 +147,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | |
+| GET | `/health` | `{root, pid, machine, version}` — `version` 은 `v3.0.0 (커밋)` |
 | GET | `/agents?status=&kind=` | 디스커버리 |
 | POST | `/agents` | 등록/갱신 `{kind, session_id?, name?, description?, capabilities?, cwd?, pid?, host?, workspace?, workspace_id?}` → `{agent, created, recovery, inherited_from?, previous_room?}` |
 | GET / PATCH / DELETE | `/agents/:id` | 조회 / 카드 수정 / 등록 해제 |
@@ -204,7 +204,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 
 | 인증 | 경로 | 규칙 |
 |---|---|---|
-| 없음 | `GET /health` | PC 이름·OS 만 (데이터 폴더·PID 없음) |
+| 없음 | `GET /health` | PC 이름·OS 만 (데이터 폴더·PID·버전 없음) |
 | 없음 | `POST /remote/pair` `{code, card}` | 참여 코드(일회용, 10분, 10분에 10번 틀리면 잠시 막음) → 카드 등록(`host` 필수, cwd·pid 버림) + 토큰 `{agent, token, machine}` |
 | 토큰 | `POST /remote/disconnect` | 내 토큰 철회 |
 | 토큰 | `GET /agents`, `GET /agents/:id`, `GET /names` | 모든 카드의 cwd·pid 를 뺌 |

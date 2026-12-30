@@ -17,6 +17,7 @@ import (
 
 	"atalk/internal/client"
 	"atalk/internal/core"
+	"atalk/internal/version"
 )
 
 type state struct {
@@ -97,7 +98,7 @@ type empty struct{}
 // Run 은 stdio 로 MCP 서버를 실행한다.
 func Run(ctx context.Context) error {
 	st := &state{self: os.Getenv("ATALK_AGENT"), c: client.New("")}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "atalk", Version: "0.2.0"}, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "atalk", Version: version.Number}, nil)
 	register(srv, st)
 	return srv.Run(ctx, &mcp.StdioTransport{})
 }
