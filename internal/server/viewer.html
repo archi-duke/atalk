@@ -1551,7 +1551,8 @@ function renderChat(scroll) {
     if (m.echo || (m.type === "status" && (m.body || "").startsWith("📥"))) return "detail";
     if (m.human) return "human";
     const r = rootOf(m);
-    if (r.human) return "human"; // 사람이 시작한 흐름의 답
+    // 사람이 시작했거나 중간에 사람이 답한 흐름의 답 (🙋 질문 카드에 사람이 "답: 반영해" 한 뒤의 결과 보고처럼, 흐름의 시작이 카드여도 사람이 볼 메시지)
+    for (let x = m, n = 0; x.reply_to && bySeq[x.reply_to] && n < 100; n++) { x = bySeq[x.reply_to]; if (x.human) return "human"; }
     if (r === m && !(m.to || []).length) return "human"; // 방 전체에 한 말 (인사·공지)
     return "flow";
   };
