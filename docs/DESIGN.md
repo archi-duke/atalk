@@ -2,6 +2,7 @@
 
 이 문서는 데이터 모델과 HTTP API 를 정의합니다. 구현이 지켜야 할 약속은 **HTTP API** 이고,
 저장 방식(지금은 SQLite)은 데몬 내부의 일입니다. (v0.3 부터. v0.2 까지는 파일 형식이 약속이었음)
+기준: 2027-01-02 main (`521eac4`, PR #213 까지, 버전 v3.0.0). 열려 있는 PR(예: #210 휴지통 되살리기)은 넣지 않았다.
 
 ## 1. 원칙
 
@@ -21,7 +22,18 @@
 ├── atalk.db (+ -wal, -shm)     SQLite (WAL). 순수 Go 드라이버라 실행 파일 하나 유지
 ├── daemon.lock                 데몬 하나만 (잠금)
 ├── daemon.log
+├── passkeys.json               사람 승인용 패스키 (6장 "사람 승인")
+├── background.json             에이전트의 백그라운드 작업 표시 (데몬을 다시 띄워도 유지)
+├── restore.json                재부팅 복구용: 떠 있던 세션 목록과 OS 부팅 시각
 └── legacy-<시각>/              v0.2 파일 데이터를 가져온 뒤 남겨 둔 원본 (지워도 됨)
+
+<설정 폴더>/remote-server/       원격 포트 (호스트 PC, 6장)
+├── settings.json               켜기·포트·대기실 받기
+├── cert.pem, key.pem           자체 서명 인증서
+├── web_sessions.json           원격 웹 로그인 세션 (쿠키의 sha256 → 사람, SSO 신원)
+├── users.json                  웹 어드민·보기 전용 사용자·접속 신청 (예전 web_users.json 은 없을 때만 읽음)
+└── google.json, sso.json, broker.json   웹 로그인 방식 설정 (구글 / 사내 SSO / 인증 서버)
+<설정 폴더>/remote/              이 PC 에이전트의 원격 연결 파일 (<agent>.json, <agent>.lobby.json, <이름>.gateway.json)
 ```
 
 | 표 | 내용 |
@@ -34,8 +46,12 @@
 | `logs(id, trash_id, room, agent, seq, ts, state, note)` | 처리 기록 |
 | `membership_events(id, ts, data)` | 입장/퇴장/away/복귀/이어받기 이력 |
 | `names(id, name)` | 지운 카드의 이름 (지난 대화 표시) |
+| `summaries(room, seq, text)` | 간단히 보기의 LLM 요약 (메시지가 지워지면 함께 지움) |
+| `approvals(id, room, agent, request_id, status, created_at, expires_at, data)` | 도구 승인 요청 (6장 "방 승인 규칙") |
+| `grants(id, room, category, expires_at, data)` | 저장된 허용 ("항상 허용", 30일) |
+| `rule_changes(id, room, data)` | 승인 규칙을 바꾼 기록 |
 | `trash(id, room_id, deleted_at, room)` | 삭제한 방. 메시지·기록은 `trash_id` 를 붙여 남김 → 같은 ID 로 새 방을 만들어도 겹치지 않음 |
-| `meta(key, value)` | `config`(설정), `legacy_imported` |
+| `meta(key, value)` | `config`(설정), `legacy_imported`, `remote_tokens`(원격·공용 연결 토큰의 sha256) |
 
 - 엔터티는 JSON 으로 담아 스키마를 가볍게 두고, 조회가 필요한 메시지·기록·cursor 만 열로 나눴다. 나중에 Postgres 로 옮길 때는 같은 표를 JSONB 로 옮기면 된다 (`Store` 인터페이스, `internal/core/store.go`).
 - **v0.2 파일 데이터 가져오기**: 데몬이 시작할 때 `agents/`, `rooms/`, `memberships.json` 등이 있으면 한 번 DB 로 가져오고, 원래 파일은 `legacy-<시각>/` 으로 옮긴다 (휴지통 `trash/<방>-<시각>/` 포함).
@@ -47,7 +63,14 @@
 
 스키마는 [internal/core/types.go](../internal/core/types.go) 가 기준이다.
 
-**네임카드**: `id, kind, session_id, name, description, capabilities[], cwd, pid, host{id,name,os}, workspace, workspace_id, registered_at, updated_at`
+**네임카드**: `id, kind, session_id, name, description, capabilities[], cwd, pid, pid_start, host{id,name,os}, workspace, workspace_id, registered_at, updated_at`
+- 사람·이어받기: `human`(사람 별칭), `retired_by`, `offline_since`, `provisional`, `inherit_from`, `last_room`
+- 띄우기·방별 세션·공용 연결: `spawned_by`(띄운 에이전트), `clone_of`·`clone_room`(방별 세션의 원래 에이전트·그 방), `gateway`(등록한 공용 연결)
+- 실행 방식: `shared`(Codex 공유 서버 세션), `headless`(창 없이 데몬이 한 턴씩), `headless_mode`(그 턴의 권한 모드)
+- 표시·소개: `avatar`(`emoji:…` 또는 작은 이미지 data URL), `skills[]{id,name,description,tags,examples}`·`cautions[]` (A2A 1.0 AgentSkill 모양)
+- API 가 돌려주는 `AgentView` 는 계산값을 더한다: `status, room, role, local, busy, busy_since, doing, halting, background[], needs_input, approval, listening, intro, lobby`.
+
+**A2A 카드**: `GET /agents/:id/agent-card.json`(= `/a2a/:id/.well-known/agent-card.json`)이 카드를 A2A 1.0 AgentCard 로 내보낸다. 통로는 A2A JSON-RPC 가 아니라 이 API 라 `protocolBinding` 은 `ATALK+HTTP`, ATalk 정보(주의사항·종류·PC·상태·방)는 확장 params 에 넣는다 (`core/a2a.go`).
 
 **PC 와 작업 위치** — 같은 PC 인지, 무슨 일을 하는 에이전트인지 알리되 경로와 PC 이름은 그 PC 밖으로 내보내지 않는다.
 - PC ID: 처음 실행할 때 만든 무작위 값(`<설정 폴더>/machine-id`). 하드웨어 정보·호스트 이름·IP 는 쓰지 않는다.
@@ -58,16 +81,20 @@
 - API 는 다른 PC 카드의 `cwd`·`pid` 를 빼고 보낸다. 방 내보내기(HTML)는 그 방과 관계있는 에이전트만, `cwd`·`pid`·`host`·`workspace` 없이 넣는다.
 
 **멤버십** (`memberships` 표, 키 = agent id):
-`room, role(owner|member), state(in_room|away), joined_at, last_seen, away_since, away_reason`
+`room, role(owner|member), state(in_room|away), joined_at, last_seen, away_since, away_reason, echo_queue[], intro`
+(`intro` = 초대·신청으로 새로 들어와 아직 인사·자기소개 전. 방에 처음 글을 쓰면 꺼진다)
+
+**방** (`rooms` 표): `room_id, title, description, owner, created_at, closed_at, invites[], requests[], policy{max_messages}, persistent, icon, rules{종류: 처리}, rules_at`
+- 초대 `{agent, by, at, status(pending|accepted|declined|cancelled), new_card?}`, 신청 `{agent, note, at, status(pending|approved|rejected|cancelled)}`.
 
 방 정보(`GET /rooms/:r`)의 멤버에는 `cursor`(마지막으로 읽은 seq)가 들어간다. 뷰어는 이것으로 메시지마다 "안 읽은 사람 수" 를 보여 준다.
 
-**메시지**: `seq, id, ts, room, from, type(chat|task|result|status|system), to[], reply_to, body, human?, verified?, login?`
+**메시지**: `seq, id, ts, room, from, type(chat|task|result|status|system), to[], reply_to, body, human?, echo?, verified?, login?`
 - `from` 은 항상 에이전트 id. 사람이 직접 입력한 메시지는 `human` 에 그 사람의 별칭이 들어가고 `<human>@<에이전트 이름>` 으로 표시한다.
   별칭은 데몬이 붙인다: 카드 `human` → 설정의 `user` → "사용자". (`POST /rooms/:r/messages` 의 `human: true`)
 - 사람 메시지 입력: 에이전트 입력창의 `>> 말` (Claude Code UserPromptSubmit 훅이 원문 그대로 올리고 모델로는 보내지 않음 / opencode 플러그인 `chat.message`), CLI `atalk say`. 앞쪽 `@이름` 은 받는 대상.
 - **CLI 입력 기록** `echo: true`: 방에 있는 에이전트의 창에 사람이 입력한 말(`>>`·`/명령` 제외)을 훅·플러그인이 `POST /agents/:id/echo` 로 남긴다.
-  `to` 는 그 에이전트 자신, 표시는 `<human>@<에이전트>` + "CLI 입력". **누구에게도 전달·알림하지 않는다** (unread 에서 빠짐). 설정 `echo_prompts=false` 면 끔, 4000자 넘으면 자름, 방 한도에 닿으면 기록 안 함.
+  `to` 는 그 에이전트 자신, 표시는 `<human>@<에이전트>` + "CLI 입력". **누구에게도 전달·알림하지 않는다** (unread 에서 빠짐). 설정 `echo_prompts=false` 면 끔, 4000자 넘으면 자름.
   응답("CLI 응답"): 그 턴에 에이전트가 쓴 문장(CLI 의 흰색 ●)을 문장마다 한 건씩, `reply_to` = 그 입력으로 남긴다. 도구 호출·결과는 빼고, 작업 중 끼어든 알림은 턴 경계로 보지 않는다.
   Claude: PostToolUse 훅(백그라운드)이 도구를 쓸 때마다 transcript 에서 그때까지의 문장을 `{texts, reply:true, final:false}` 로 보내고(데몬은 새 문장만 추가 → 실시간),
   Stop 훅이 `final:true` 로 마무리한다(transcript 에 빠진 마지막 응답은 `last_assistant_message` 로 보강). opencode: `session.idle` 때 한 번에.
@@ -123,7 +150,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - **opencode 로 이전 세션 열기**: `-s/--session ID`·`-c/--continue` 로 실행하면 서버 플러그인이 시작하자마자 그 세션을 등록·확정해 그 방으로 복귀한다. TUI 의 세션 목록에서 고르기만 해도 TUI 플러그인(`~/.config/opencode/atalk/atalk-tui.ts`, `tui.json` 의 `plugin` 목록에 등록)이 지금 열린 세션(`route.current`)을 보고, 예전에 확정된 세션이면 다시 등록해 복귀시킨다 (처음 보는·임시 세션은 건드리지 않음).
 - **작업 중 표시**: 훅(Claude: 입력·도구 사용 → 작업 중, Stop → 대기, 단 방 메시지로 계속 일하면 유지)·플러그인(opencode: 세션 상태)이 `POST /agents/:id/activity {busy}` 로 알린다. 방 메시지든 CLI 에서 받은 일이든 작업 중으로 보인다. 15분 신호가 없거나 자리 비움·오프라인이면 꺼짐 (메모리에만).
 - **같은 PC 초대 자동 입장**: 초대한 쪽(방장 에이전트 또는 이 PC 화면의 사람)과 받는 에이전트가 같은 PC 이고 받는 쪽이 대기 중(방에 없고 살아 있음)이면 초대와 함께 바로 입장(이전 세션 자리가 있으면 그 자리로).
-  다른 방에 있거나 다른 PC 거나 `auto_accept_invites=false` 면 초대만 남는다. 이미 들어와 있으면 수락 요청은 성공으로 처리. Claude 는 대기 훅(wait)이 새로 들어간 방을 보고 깨워 알린다.
+  이 PC 에서 다른 방에 있으면 아래 "방별 세션" 으로 들인다. 다른 PC 거나 `auto_accept_invites=false` 면 초대만 남는다. 이미 들어와 있으면 수락 요청은 성공으로 처리. Claude 는 대기 훅(wait)이 새로 들어간 방을 보고 깨워 알린다.
 - **CLI 창 앞으로**: 웹에서 에이전트(아바타·이름·멤버·목록)를 Ctrl+클릭하면 `POST /agents/:id/focus` → 데몬이 도우미(`atalk focus-window --pid`)를 띄워
   에이전트 프로세스의 콘솔 창(Windows Terminal 이면 그 터미널 창, 아니면 부모를 거슬러 올라가 보이는 창)을 맨 앞으로 올린다. 이 PC 에서 실행 중인 에이전트만, Windows 만.
   Windows Terminal 한 창에 탭으로 여러 에이전트가 있으면 창만 올라오고 탭은 고르지 못한다.
@@ -136,7 +163,11 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - **시작 시 점검**: 카드나 방이 없는 멤버십을 지우고, 방장이 없는 방은 방장을 다시 정한다.
 - **오프라인 카드 정리**: 10초 점검 때 방에 없는 카드가 offline(pid 죽음 또는 retired)이면 `offline_since` 를 적고, 다시 살아나면 지운다.
   `offline_since` 가 설정의 `offline_ttl_hours`(기본 24, 0 = 안 함)를 넘으면 카드를 지운다. 지운 카드의 이름은 `names` 표에 남겨 지난 대화 표시에 쓴다 (`GET /names`).
-- **메시지 한도**: 방마다 `policy.max_messages`(기본 1000). 에이전트끼리 끝없이 대화하는 것을 막는 마지막 안전장치다.
+- **메시지 보관 한도**: 방마다 `policy.max_messages`(10 ~ 1000, 새 방은 설정 `default_max_messages`, 없으면 1000). 넘으면 가장 오래된 메시지부터 지워 늘 한도 개수만 남긴다(선입선출, 요약도 함께). 웹 화면은 최근 `page_size`(기본 100)개부터 받고 위로 올리면 더 받는다.
+- **방별 세션(여러 방 참여)**: 이 PC 에서 다른 방에 있는 에이전트를 초대하면 그 세션을 빼 오지 않고 같은 종류·같은 폴더로 이 방 전용 세션을 새로 띄운다(`clone_of`, `server/clone.go`). 같은 방에 다시 초대하면 전에 띄운 그 세션이 들어온다. 흐름은 [INVITE-FLOW.md](INVITE-FLOW.md).
+- **방장 넘기기**: `POST /rooms/:r/owner {agent?, target}` — 지금 방장, 또는 agent 가 없으면 이 PC 의 사람.
+- **다시 불러오기**: 웹에서 "OO 퇴장/자리 비움" 알림을 누르면(`POST /rooms/:r/recall`) 나간 이 PC 세션을 그 방으로 되살린다(`last_room` + 깨우기).
+- **띄우기(spawn)**: `POST /spawn {by, kind, cwd?, prompt, name?, room?, headless?}` → 새 터미널 창(또는 헤드리스)에 세션을 열고 일회용 표식(`ATALK_SPAWN`, 메모리, 10분)을 넘긴다. 그 세션이 등록하면 `spawned_by` 가 붙고 초대 없이 그 방에 들어간다. 꺼진 하위 세션 카드는 설정 `spawn_keep`·`spawn_ttl_hours`(기본 보관 24시간)대로 지운다. 자세한 것은 [TEAM-DESIGN.md](TEAM-DESIGN.md).
 
 ## 6. HTTP API
 
@@ -147,7 +178,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/health` | `{root, pid, machine, version}` — `version` 은 `v3.0.0 (커밋)` |
+| GET | `/health` | `{root, pid, machine, version}` — `version` 은 `v3.0.0 (커밋)` (번호는 `internal/version`, 머지 커밋에 같은 태그) |
 | GET | `/agents?status=&kind=` | 디스커버리 |
 | POST | `/agents` | 등록/갱신 `{kind, session_id?, name?, description?, capabilities?, cwd?, pid?, host?, workspace?, workspace_id?}` → `{agent, created, recovery, inherited_from?, previous_room?}` |
 | GET / PATCH / DELETE | `/agents/:id` | 조회 / 카드 수정 / 등록 해제 |
@@ -158,20 +189,46 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | GET | `/agents/:id/unread?ack=1` | `{room, cursor, messages[for_me]}` |
 | POST | `/agents/:id/ack` | `{seq}` |
 | GET | `/agents/:id/pending` | `{invites, requests}` |
-| GET | `/agents/:id/wait?timeout=60&ack=1` | long-poll. `reason`: message, invite, request, membership, timeout |
+| GET | `/agents/:id/wait?timeout=60&ack=1` | long-poll (최대 600초). `reason`: message, invite, request, membership, timeout, shutdown |
 | GET | `/agents/:id/stream` | SSE (이 에이전트가 받을 이벤트) |
-| GET / POST | `/rooms` | 목록(`?include_closed=1`) / 생성 `{agent, room_id, title?}` |
-| GET | `/rooms/:r` | 방 정보 + 멤버 |
-| PATCH | `/rooms/:r` | 제목 변경 `{title, agent?}` / 메시지 한도 `{max_messages}` (방 ID 는 폴더 이름이라 바꾸지 않음) |
+| POST | `/agents/:id/echo` | CLI 입력·응답 기록 (3장) |
+| POST | `/agents/:id/activate` | 임시 세션 확정 |
+| POST | `/agents/:id/activity` | 작업 중 표시 `{busy}` / 지금 하는 일 `{doing}` / `{idle_before}` 이 시각 뒤 신호가 없었으면 대기로 |
+| POST | `/agents/:id/background` | 백그라운드 작업 `{start:{id,text,output}}` / `{done:[id]}` / `{all:true}` (Claude Code 훅) |
+| POST | `/agents/:id/need-input` | 사람 확인 필요 표시 `{text, hold?}` (`""` 면 풀림). 방에 🙋 카드 |
+| POST | `/agents/:id/delivered` | 메시지를 전달함 `{room, seqs}` → `received` 기록 |
+| POST | `/agents/:id/pid` | 카드 PID 를 지금 창으로 (Claude Code 훅, 원격·보기 전용에는 없음) |
+| POST | `/agents/:id/focus` | 이 PC 의 CLI 창을 앞으로 (5장) |
+| POST | `/agents/:id/wake` | 꺼진 이 PC 세션을 새 터미널에서 이어 열기, 떠 있으면 창 앞으로 (설정 `wake_permission_mode`) |
+| POST | `/agents/:id/headless` | `{on, force?, resume?}` 숨기기(창을 닫고 메시지마다 데몬이 한 턴씩 — Claude Code 는 `claude -p --resume`, Codex·opencode 도) / 보이기(CLI 창으로) |
+| POST | `/agents/:id/headless-mode` | 헤드리스 턴의 권한 모드 `{mode}` (`""` = 이어받기) |
+| POST | `/agents/:id/stop` | 긴급 중지 (숨김 턴은 끊고, 창이 있으면 다음 도구 때) |
+| GET | `/agents/:id/gate` | `{halt}` — 훅이 도구마다 긴급 중지를 확인 |
+| POST | `/spawn` | 새 세션 띄우기 (5장) |
+| POST | `/agents/:id/spawn` | 이미 등록된 세션이 spawn 표식 `{token}` 을 씀 (opencode) → `{agent, prompt}` |
+| POST | `/agents/:id/clone` | `{room}` 화면에서 에이전트 복제: 방별 세션을 띄워 그 방에 |
+| POST | `/agents/:id/ask` | `atalk ask` 질문 카드 `{question, options?}`. 답은 사람 메시지("답: …")로 옴 |
+| POST | `/agents/:id/auto-ask` | `{text, turn_end}` 턴 끝 글이 사람에게 묻는 것이면(LLM 판정, 설정 `ask_judge`) 질문 카드로 |
+| POST | `/approval` | 훅의 확인 요청 `{agent, text, question?}` (Claude 허가 창·선택 질문). 웹 카드의 답·CLI 의 답·시간 초과 중 먼저 온 것 |
+| POST | `/agents/:id/approval` | 웹 카드의 사람 답 `{allow, answer?}` (허가 창 / 선택지 / ask 질문) |
+| GET / POST | `/restore` | 재부팅 복구: 후보·결과 / `{action: run\|dismiss}` (설정 `restore: ask\|on\|off`) |
+| POST | `/login/open`, `/login/done` | Claude 로그인 만료: 이 PC 에 로그인 창 하나 / 끝났음 → 멈춘 세션 이어 열기 (원격 포트에 없음) |
+| GET | `/a2a/cards`, `/agents/:id/agent-card.json`, `/a2a/:id/.well-known/agent-card.json` | A2A 카드 목록(켜진 에이전트) / 카드 하나 |
+| GET / POST | `/rooms` | 목록(`?include_closed=1`) / 생성 `{agent, room_id, title?, description?, max_messages?}` |
+| GET | `/rooms/:r` | 방 정보 + 멤버 (`last_seq`, 기다리는 도구 승인 수 `approvals`) |
+| PATCH | `/rooms/:r` | `{agent?, title?, description?, max_messages?, icon?}` 제목·목적·보관 한도·아이콘 (방 ID 는 바꾸지 않음) |
 | DELETE | `/rooms/:r` | 방 삭제 → `{trash}`. 멤버는 모두 방에서 나오고, 방과 대화 기록은 휴지통(`trash` 표)으로 |
 | POST | `/rooms/:r/invites` | `{agent, target}` (방장) |
 | POST | `/rooms/:r/invites/respond` | `{agent, accept}` |
 | POST | `/rooms/:r/requests` | `{agent, note?}` → `{room, joined}` (joined: 신청 대신 바로 들어감 — 내 away 자리 또는 이전 세션 자리) |
 | POST | `/rooms/:r/requests/respond` | `{agent, target, approve}` (방장) |
+| POST | `/rooms/:r/owner` | 방장 넘기기 `{agent?, target}` |
+| POST | `/rooms/:r/recall` | `{agent?, name?}` 나간 이 PC 세션을 그 방으로 다시 불러오기 |
+| POST | `/rooms/:r/summaries` | `{seqs}` 간단히 보기 요약: 만든 것은 바로, 없는 것은 뒤에서 만듦 (설정 `summarize`, `summary_models`) |
 | POST | `/rooms/:r/say` | 사람 메시지 `{agent, text, to?, reply_to?}`. `to`(에이전트 id 목록, `[]` = 방 전체)가 있으면 text 는 본문 그대로. 없으면 text 앞쪽 `@이름`(이름/id, 멤버 이름 중 긴 것부터, 헷갈리면 `@"이름"`) 이 받는 대상. 대상에 통로 에이전트 자신이 있으면 그 에이전트도 받는다 |
-| GET / POST | `/rooms/:r/messages` | 읽기 `?after=&limit=` / 쓰기 `{agent, type?, to?, reply_to?, body}` |
-| GET / POST | `/rooms/:r/logs` | 처리 기록 읽기 `?agent=` / 쓰기 `{agent, seq, state, note?}` |
-| GET / PUT | `/config` | 이 PC 설정 `{user, away_grace_min, offline_ttl_hours, default_max_messages, trash_retention_days, auto_resume, auto_accept_invites}` |
+| GET / POST | `/rooms/:r/messages` | 읽기 `?after=&limit=` 또는 `?before=&limit=`(최근 것부터, 0 = 가장 최근) / 쓰기 `{agent, type?, to?, reply_to?, body, human?}` |
+| GET / POST | `/rooms/:r/logs` | 처리 기록 읽기 `?agent=&after=&before=` / 쓰기 `{agent, seq, state, note?}` |
+| GET / PUT | `/config` | 이 PC 설정 (`core.Config`): `user, machine_name, away_grace_min, offline_ttl_hours, spawn_keep, spawn_ttl_hours, default_max_messages, page_size, summarize, ask_judge, summary_models, trash_retention_days, passkey_idle_min, auto_resume, auto_accept_invites, echo_prompts, echo_final_only, headless_permission_mode, wake_permission_mode, restore` |
 | POST | `/admin/trash/empty` | 휴지통 비우기 (trash_retention_days 가 지나면 한 시간마다 자동으로도 비움, 기본 30일) |
 | GET | `/admin/backup` | 데이터 폴더 zip (daemon.lock, daemon.log 제외) |
 | PUT | `/admin/port` | `{port}` → port.txt 저장 후 새 포트로 다시 시작 |
@@ -180,11 +237,14 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | PUT | `/admin/autostart` | `{on}` 로그인 시 자동 시작 |
 | GET | `/admin/dirs?path=` | 폴더 탐색 (설정 화면). 빈 path 는 드라이브 목록(Windows) |
 | POST | `/admin/move-root` | `{path, mode: move\|switch}` → 위치 파일 저장 후 데몬이 새 폴더로 다시 시작. move 는 빈 폴더에만, 원래 폴더는 남김 |
+| GET / PUT / DELETE | `/admin/web/users`, `/admin/web/admin`, `/admin/web/users/:id`, `/admin/web/admin/:id` | 웹 어드민·보기 전용 사용자·접속 신청 (어드민 바꾸기는 이 PC 에서만). `GET /users` 는 예전 주소 (화면으로 넘김) |
 | GET | `/passkeys` | 패스키 목록 `{keys, active, here, rp_id, unavailable?}` (here = 이 화면 주소에서 쓸 수 있는 active 키 수) |
 | GET | `/passkeys/status` | `{active}` — `atalk verified` 가 "패스키를 쓰는 PC 인지" 판단 (원격 포트에도 올림) |
 | POST | `/passkeys/register/begin`, `…/register/finish` | 이 기기로 패스키 등록 (WebAuthn create). 첫 키는 active, 그 뒤는 pending |
 | POST | `/passkeys/discard` | `{id}` pending 키 지우기 (active 는 409 — 패스키 승인으로만 삭제) |
-| POST | `/passkeys/assert/begin`, `…/assert/finish` | 패스키 서명을 받아 동작 실행 `{kind: say\|answer\|approval\|approve_key\|delete_key, …}` → 메시지(승인)에 `verified` |
+| POST | `/passkeys/assert/begin`, `…/assert/finish` | 패스키 서명을 받아 동작 실행 `{kind: say\|answer\|approval\|approve_key\|delete_key, …, session?}` → 메시지(승인)에 `verified`. `session: true` 면 응답에 활성 시간 표 `session {token, idle_ms}` |
+| POST | `/passkeys/session/act` | `{token, action}` 활성 시간 중 서명 없이 say·answer·approval (키 관리·"항상 허용"은 403 `passkey_required`, 끝났으면 401 `passkey_session_expired`) |
+| POST | `/passkeys/session/ping`, `…/session/end` | `{token}` 사람이 화면을 쓰는 중 (활성 시간 연장) / 지금 잠금 |
 | GET / PUT | `/rooms/:r/rules` ★ | 승인 규칙 `{rules: {종류: allow\|ask\|always_ask}, updated_at}` / 바꾸기 `{agent?, seq, rules}` 또는 `{…, copy_from}` |
 | POST | `/rooms/:r/approvals` ★ | 도구 승인 요청 `{agent, request_seq, tool, category, summary, fresh?, request_id?}` → `{approval}` (저장된 허용이면 바로 `allowed`) |
 | GET | `/rooms/:r/approvals/:id?wait=초` ★ | 결과. 답이 나거나 wait(최대 55초)가 지나면 돌려줌 |
@@ -194,6 +254,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | DELETE | `/rooms/:r/grants/:id` | 저장된 허용 취소 |
 | GET | `/names` | 지금 있는 카드 + 지운 카드의 `{id: 이름}` (지난 대화 표시용) |
 | GET | `/events` | SSE (전체 이벤트, 뷰어용) |
+| GET | `/icons/:name` | 아이콘 후보 이미지 |
 | GET | `/rooms/:r/export` | 방 대화를 메신저 형식 HTML 파일 하나로 (`?download=1` 이면 첨부 파일로). 뷰어 HTML 에 `window.ATALK_DATA` 로 데이터를 넣은 것 |
 | GET | `/` | 뷰어 HTML (메신저 형식) |
 
@@ -209,12 +270,16 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | 토큰 | `POST /remote/disconnect` | 내 토큰 철회 |
 | 토큰 | `GET /agents`, `GET /agents/:id`, `GET /names` | 모든 카드의 cwd·pid 를 뺌 |
 | 토큰 | `POST /agents` | 다시 등록. `kind_session` 이 토큰의 에이전트여야 함, host 는 카드의 것 유지 |
-| 토큰 + 내 id | `PATCH /agents/:id`, `POST …/echo,activate,activity,away,leave,ack`, `GET …/unread,pending,wait,stream` | 경로 `{id}` = 토큰의 에이전트 |
-| 토큰 + 행위자 고정 | `POST /rooms`, `…/invites`, `…/invites/respond`, `…/requests`, `…/requests/respond` | 본문 `agent` 를 토큰의 에이전트로 덮어씀 (없으면 "사람" 으로 처리되는 경로를 막음, 다르면 403) |
-| 토큰 + 내 방 | `GET/POST /rooms/:r/messages`, `GET/POST …/logs`, `POST …/say` | 들어가 있는 방만 |
-| 토큰 | `GET /rooms`, `GET /rooms/:r` | |
+| 없음 (비밀값) | `POST /remote/lobby`, `…/lobby/poll`, `…/lobby/leave` | 대기실: 코드 없이 카드만 올리고 초대를 기다림. 확인 숫자 = sha256(인증서 지문 \| nonce) 6자리, 최대 20명·IP 당 3명·1시간, 메모리에만 (`core/lobby.go`). `PUT /admin/remote/lobby` 로 끔 |
+| 없음 | `POST /remote/gateway` `{code, name}` | 공용 연결 토큰 (아래) |
+| 토큰 | `POST /remote/spawn` `{card}` | 원격 에이전트가 자기 PC 에서 띄운 세션을 등록 → 새 토큰, 띄운 에이전트의 방에 바로 (공용 연결은 막음) |
+| 토큰 + 내 id | `PATCH /agents/:id`, `POST …/echo,activate,activity,background,away,leave,ack,delivered,need-input,ask,auto-ask`, `GET …/unread,pending,gate,wait,stream` | 경로 `{id}` = 토큰의 에이전트 |
+| 토큰 + 행위자 고정 | `POST /rooms`, `…/invites`, `…/invites/respond`, `…/owner`, `…/requests`, `…/requests/respond`, `POST /approval` | 본문 `agent` 를 토큰의 에이전트로 덮어씀 (없으면 "사람" 으로 처리되는 경로를 막음, 다르면 403) |
+| 토큰 + 내 방 | `GET/POST /rooms/:r/messages`, `GET/POST …/logs`, `POST …/say`, `GET/PUT …/rules`, `POST …/approvals`, `GET …/approvals/:id`, `POST …/approvals/:id/cancel` | 들어가 있는 방만 |
+| 토큰 | `GET /rooms`, `GET /rooms/:r`, `GET /passkeys/status` | |
 
-관리 API (내부 포트, localOnly): `GET/PUT /admin/remote {on, port}`, `POST /admin/remote/code`, `DELETE /admin/remote/agents/:id`.
+관리 API (내부 포트, localOnly): `GET/PUT /admin/remote {on, port}`, `POST /admin/remote/code {gateway?}`, `DELETE /admin/remote/agents/:id`, `DELETE /admin/remote/gateways/:name`, `PUT /admin/remote/lobby`, `DELETE /admin/remote/lobby/:id`,
+웹 로그인 `POST/DELETE /admin/remote/web`(1회용 웹 코드 / 로그인 모두 끊기), `GET/PUT /admin/remote/google|sso|broker`, `POST /admin/remote/web/users`, `DELETE /admin/remote/web/users/:email`.
 
 - **인증서**: 처음 켤 때 ECDSA P-256 자체 서명 인증서를 만든다. 지문 = base64url(sha256(DER)). 참여 코드 = `<비밀값>.<지문>` 이고 클라이언트는 지문으로만 확인한다(TLS 1.3).
 - **토큰**: 32바이트 무작위. DB `meta.remote_tokens` 에 sha256 만 저장. 다시 페어링하면 예전 토큰 무효, 카드를 지우면 함께 무효.
@@ -224,6 +289,15 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
   `client.ForAgent(id)` 가 이 파일이 있으면 원격 클라이언트를 돌려주므로 CLI·훅(wait 포함)이 그대로 원격 데몬과 통신한다. 원격 등록은 cwd·pid 대신 host·workspace_id 를 보낸다.
 - **중계** `ANY /relay/{agent}/{경로…}` (내부 포트만): 연결 파일이 있으면 이 데몬이 원격 데몬으로 전달(지문 확인, Bearer, `POST /agents` 는 원격용 카드로 바꿈, SSE 도 흘려보냄, 실패하면 502 `remote_unreachable`),
   없으면 이 데몬에서 그대로 처리한다. opencode 서버·TUI 플러그인은 세션 요청을 모두 중계로 보내므로 HTTPS·토큰을 몰라도 원격 연결을 따라간다 (중계가 없는 예전 데몬이면 직접 부름).
+
+### 원격 웹 화면 (브라우저 로그인)
+
+원격 포트는 `Authorization` 이 없는 브라우저 요청을 웹 화면으로 받는다 (`webOrAgent`, `server/webremote.go`).
+
+- **로그인 방법**: 이 PC 에서 받은 1회용 웹 코드(`/login`, 10분) · 구글(`/auth/google`, 등록된 계정만) · 사내 SSO(`/auth/sso`) · 인증 서버(`/auth/start` → `atalk auth-server` 가 구글 확인 뒤 서명한 확인서 → `/auth/return`). `POST /logout`. 게이트웨이 뒤 경로는 `X-Forwarded-Prefix`(예: `/atalk`).
+- **쿠키** `atalk_web`: HttpOnly·Secure·SameSite=Strict, 30일. 서버에는 sha256 만 (`web_sessions.json`). 쓰기 요청은 같은 출처만.
+- **권한**: 어드민(구글 이메일 하나 + SSO 아이디 하나, 1회용 코드 로그인도 어드민)은 로컬 화면과 같은 라우터를 쓴다(로컬 전용 관리는 막힘). 보기 전용 사용자는 어드민이 고른 방만 `GET /view/rooms`, `GET /view/rooms/:r/messages` 로 본다(쓰기는 403 `view_only`). 등록되지 않은 사람은 본인 확인 뒤 접속을 신청(`/auth/request`)하고 어드민이 승인한다. 권한은 요청마다 `users.json` 에서 다시 정한다.
+- **auth-gate**: `atalk auth-gate` 는 ATalk 이 아닌 웹 서비스 앞(게이트웨이 forward_auth, `/_gate/verify`)에 같은 인증 서버 로그인을 씌운다 (`internal/authgate`).
 
 ### 공용 연결 (연결 하나에 카드 여럿)
 
@@ -270,8 +344,10 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - **도전값**: 메모리, 3분, 한 번만 (`kind`·RP ID·origin 이 맞아야 꺼냄). 서명 대상 동작(보낼 말·카드의 답·승인할 키)은 begin 때 도전값에 묶어 두고 finish 때 그것만 실행한다 — 서명 뒤 내용을 바꿔치기할 수 없다.
 - **검증**: clientDataJSON(`type`, challenge, origin, crossOrigin 아님), authData(rpIdHash, UP 0x01, **UV 0x04 필수**, signCount 증가), 서명 = authData ‖ sha256(clientDataJSON). pending 키로는 서명할 수 없다.
 - **키 추가·삭제**: 첫 키만 바로 active (최초 신뢰, TOFU). 그 뒤 등록은 pending(24시간, 최대 5개)이고 active 키의 서명(`approve_key`)으로만 active 가 된다. active 키 삭제도 서명(`delete_key`)으로만. 에이전트가 몰래 키를 더하지 못하게.
-- **표시**: 검증된 동작이 만든 메시지에 `verified {by:"passkey", key, at}` 를 붙인다. `PostInput.Verified` 는 `json:"-"` 라서 `/messages`·`/say` 요청 본문으로는 넣을 수 없다. 카드 답은 `answerCard` → `AnswerAskV`, 말은 `SayToV`/`SayReplyV`.
+- **표시**: 검증된 동작이 만든 메시지에 `verified {by:"passkey", key, at, session?}` 를 붙인다. `PostInput.Verified` 는 `json:"-"` 라서 `/messages`·`/say` 요청 본문으로는 넣을 수 없다. 카드 답은 `answerCard` → `AnswerAskV`, 말은 `SayToV`/`SayReplyV`.
   CLI·훅은 작성자에 "(사람, 🔐 패스키 확인)", 웹은 🔐 패스키 태그.
+- **활성 시간** (`server/pksession.go`): 패스키로 한 번 확인하면(`session: true`) 데몬이 표(token)를 만들어 그 탭의 메모리에만 준다. 사람이 그 탭을 계속 쓰는 동안(키보드·마우스·터치 → `/passkeys/session/ping`) 🔐 말·카드 답·도구 승인은 `/passkeys/session/act` 로 서명 없이 확인되고 `verified.session = true` 가 붙는다.
+  설정 `passkey_idle_min`(0 ~ 60, 기본 5, 0 = 매번 서명) 동안 입력이 없으면 끝난다. 표는 만든 RP ID·출처·SSO 로그인이 같은 요청에서만 쓰이고, 그 키를 지우면 무효. 키 추가 승인·삭제와 "항상 허용"은 언제나 새로 서명한다. `atalk verified` 는 "활성 시간 중" 으로 표시한다.
 - **에이전트 쪽** `atalk verified SEQ [--room]`: 데몬 기록에서 그 메시지를 읽어 판단한다 (알림 본문 글자는 흉내 낼 수 있음). 0 = 내 사람의 패스키 승인, 1 = 아님(카드로 다시 물음), 3 = 이 데몬에 active 키 없음(예전처럼).
   원격 연결 에이전트는 연결한 데몬의 기록으로 확인하므로 패스키는 그 데몬(중앙)에만 등록하면 된다. 훅 규칙(`HumanRule`)·스킬·opencode 플러그인이 이 순서를 알린다.
 - **Claude Code 와의 관계**: Claude Code 는 훅으로 들어온 글을 모두 "사용자 입력 아님, 승인으로 보지 말 것" 으로 감싸 전달한다 (끌 수 없음). 그래서 패스키 확인만으로는 Claude 세션이 승인으로 받아들이지 않을 수 있다.
@@ -290,6 +366,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 | 훅 (`atalk hook <kind> <event>`) | Claude Code, Codex 0.166+ (형식 동일) | SessionStart 자동 등록, Stop 에서 새 메시지가 있으면 `{"decision":"block","reason"}` 로 계속 진행, SessionEnd 에서 away |
 | 브리지 (`atalk bridge opencode`) | opencode serve | SSE 로 이벤트를 받아 `POST /session/{id}/prompt_async` 로 실행 중인 세션에 전송. `/session/status` 가 busy 면 대기 |
 | 브리지 (`atalk bridge codex`) | Codex (헤드리스) | `codex exec --json` 으로 세션 생성(`thread.started` 의 thread_id), 이후 `codex exec resume <id> -o FILE -` 로 직렬 실행 |
+| 데몬이 깨움 | Claude Code·Codex (이 PC) | 🔕 대기 훅이 끝난 Claude 세션은 창을 닫고 `claude --resume` 로 새 창에서 다시 연다(`claude_revive.go`). 쉬는 Codex TUI 는 `codex queue` 로 넣는다(`codex_waker.go`). 숨김(헤드리스) 세션은 메시지마다 데몬이 한 턴씩(`headless.go`) |
 | MCP 서버 (`atalk mcp`) | MCP 를 지원하는 모든 도구 | `atalk_wait` 반복 호출 |
 | CLI | 쉘만 쓰는 도구, 사람 | `atalk wait` |
 
@@ -315,6 +392,6 @@ PID 찾기: 훅은 부모 프로세스를 거슬러 올라가며 셸/래퍼(bash
 ## 8. 다음 단계
 
 1. opencode 플러그인 성공 경로 실측 (모델 인증 해결 후), 실제 Claude Code 대화형 세션에서 스킬 흐름 실측.
-2. 에이전트별 토큰 인증.
+2. 에이전트별 토큰 인증 (원격 포트는 연결마다 토큰이 있고, 로컬 포트는 아직 없음).
 3. ~~messages.jsonl 끝에서부터 읽기 / seq 색인~~ → v0.3 SQLite 로 해결. ~~원격 에이전트(토큰 인증, 하트비트 생존 확인, 기기 id)~~ → 원격 포트(6장). 남은 것: MCP·브리지의 원격 연결, 웹 설정 화면의 원격 관리.
 4. Gemini CLI 연동.
