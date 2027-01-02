@@ -74,6 +74,8 @@ type pkAction struct {
 	Answer  string    `json:"answer,omitempty"`
 	Key     string    `json:"key,omitempty"` // 패스키 ID, approval 이면 승인 ID
 	Always  bool      `json:"always,omitempty"`
+	// Session 이 true 면 승인한 뒤 활성 시간을 연다 (pksession.go): 설정한 시간 안에 사람이 계속 쓰면 다시 서명받지 않음
+	Session bool `json:"session,omitempty"`
 }
 
 type pkChallenge struct {
@@ -86,8 +88,9 @@ type pkChallenge struct {
 }
 
 type passkeyState struct {
-	mu sync.Mutex
-	ch map[string]pkChallenge
+	mu   sync.Mutex
+	ch   map[string]pkChallenge
+	sess map[string]*pkSession // 활성 시간의 표 (pksession.go)
 }
 
 func (s *Server) passkeysFile() string { return filepath.Join(s.Core.Root, "passkeys.json") }
@@ -472,25 +475,8 @@ func (s *Server) passkeyRoutes(h func(string, handler)) {
 		if err := readBody(r, &a); err != nil {
 			return nil, err
 		}
-		switch a.Kind {
-		case "say":
-			if a.Room == "" || a.Agent == "" || strings.TrimSpace(a.Text) == "" {
-				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "room·agent·text 가 필요함"}
-			}
-		case "answer":
-			if a.Agent == "" {
-				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "agent 가 필요함"}
-			}
-		case "approval": // 도구 승인 카드 (rules.go)
-			if a.Room == "" || a.Key == "" {
-				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "room·key 가 필요함"}
-			}
-		case "approve_key", "delete_key":
-			if a.Key == "" {
-				return nil, &core.Error{Status: 400, Code: "bad_action", Message: "key 가 필요함"}
-			}
-		default:
-			return nil, &core.Error{Status: 400, Code: "bad_action", Message: "kind 는 say|answer|approval|approve_key|delete_key"}
+		if err := checkPkAction(a); err != nil {
+			return nil, err
 		}
 		rpID, origin, err := passkeyRP(r)
 		if err != nil {
@@ -595,21 +581,13 @@ func (s *Server) passkeyRoutes(h func(string, handler)) {
 			return nil, err
 		}
 		v := &core.Verification{By: "passkey", Key: k.Name, At: now.UTC().Format("2006-01-02T15:04:05.000Z")}
-		switch a.Kind {
-		case "say":
-			var msg core.Message
-			if a.To != nil {
-				msg, err = c.SayToV(a.Agent, a.Room, *a.To, a.Text, a.ReplyTo, v, loginOf(r))
-			} else {
-				msg, err = c.SayReplyV(a.Agent, a.Room, a.Text, a.ReplyTo, v, loginOf(r))
+		out, err := s.doPkAction(a, v, loginOf(r))
+		if err == nil && a.Session && pkSessionKind(a) {
+			if sess := s.startPkSession(k, ch, loginOf(r)); sess != nil {
+				out["session"] = sess
 			}
-			return map[string]any{"message": msg}, err
-		case "answer":
-			return map[string]any{}, s.answerCard(a.Agent, a.Allow, a.Answer, v, loginOf(r))
-		case "approval":
-			ap, err := c.AnswerApproval(a.Room, a.Key, a.Allow, a.Always, loginOf(r), v)
-			return map[string]any{"approval": ap}, err
 		}
-		return map[string]any{}, nil
+		return out, err
 	})
+	s.pkSessionRoutes(h)
 }

@@ -171,6 +171,8 @@ type Verification struct {
 	By  string `json:"by"`  // "passkey"
 	Key string `json:"key"` // 승인에 쓴 패스키 이름 (등록할 때 정한 기기 이름)
 	At  string `json:"at"`
+	// Session 이 true 면 그 패스키로 확인한 뒤 활성 시간 안에(사람이 화면을 계속 쓰는 동안) 다시 서명 없이 승인한 것
+	Session bool `json:"session,omitempty"`
 }
 
 // Config 는 <root>/config.json. 이 PC 의 공통 설정.
@@ -197,6 +199,9 @@ type Config struct {
 	SummaryModels map[string]string `json:"summary_models,omitempty"`
 	// TrashRetentionDays 는 삭제한 방(trash/)을 보관하는 날 수. 0 이면 자동으로 비우지 않음. 없으면 30.
 	TrashRetentionDays *int `json:"trash_retention_days,omitempty"`
+	// PasskeyIdleMin 은 패스키 활성 시간 (분): 패스키로 확인한 뒤 웹 화면에 입력(키보드·마우스·터치)이 이만큼 없으면 다시 묻는다.
+	// 0 이면 쓰지 않음 (승인마다 서명). 없으면 5.
+	PasskeyIdleMin *int `json:"passkey_idle_min,omitempty"`
 	// AutoResume 이 false 면 새 세션이 이전 세션 자리를 자동으로 이어받지 않음. 없으면 켜짐.
 	AutoResume *bool `json:"auto_resume,omitempty"`
 	// AutoAcceptInvites 가 false 면 opencode 플러그인이 초대를 자동 수락하지 않음. 없으면 켜짐.
