@@ -76,6 +76,8 @@ type pkAction struct {
 	Always  bool      `json:"always,omitempty"`
 	// Session 이 true 면 승인한 뒤 활성 시간을 연다 (pksession.go): 설정한 시간 안에 사람이 계속 쓰면 다시 서명받지 않음
 	Session bool `json:"session,omitempty"`
+	// PCInput 이 true 면 그 활성 시간에는 이 PC(데몬)의 키보드·마우스 입력도 활동으로 센다 (PC 브라우저에서 연 화면)
+	PCInput bool `json:"pc_input,omitempty"`
 }
 
 type pkChallenge struct {
@@ -583,7 +585,7 @@ func (s *Server) passkeyRoutes(h func(string, handler)) {
 		v := &core.Verification{By: "passkey", Key: k.Name, At: now.UTC().Format("2006-01-02T15:04:05.000Z")}
 		out, err := s.doPkAction(a, v, loginOf(r))
 		if err == nil && a.Session && pkSessionKind(a) {
-			if sess := s.startPkSession(k, ch, loginOf(r)); sess != nil {
+			if sess := s.startPkSession(k, ch, loginOf(r), a.PCInput); sess != nil {
 				out["session"] = sess
 			}
 		}
