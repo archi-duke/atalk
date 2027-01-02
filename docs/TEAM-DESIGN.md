@@ -3,7 +3,31 @@
 에이전트가 일하다가 도움이 필요할 때 **방 밖의 에이전트를 불러오거나**, **새 에이전트를 띄워** 일을 맡기는 기능.
 Claude Code 의 서브에이전트(Agent 도구)와 다른 세션에 메시지 보내기(SendMessage)를 쓰며 얻은 교훈을 옮긴다.
 
-상태: 검토 중 (2026-11-18). 확정된 값은 **[확정]**, 추천 기본값은 **[기본]** 으로 표시.
+상태: 일부 구현 (2027-01-02 main `521eac4` 기준). 실제로 만든 것과 만들지 않은 것은 0장에 정리했고, 1장부터는 2026-11-18 검토 당시의 설계안 그대로다.
+확정된 값은 **[확정]**, 추천 기본값은 **[기본]** 으로 표시 (설계안 기준 — 0장과 다르면 0장이 지금 동작).
+
+## 0. 구현 결과 (2027-01-02)
+
+**만든 것**
+- `atalk spawn claude|codex|opencode [--cwd DIR] [--name N] [--room ROOM|-] [--headless] TEXT|-` → `POST /spawn {by, kind, cwd?, prompt, name?, room?, headless?}` (`server/spawn.go`, PR #66).
+  이 PC 의 에이전트만 띄운다(다른 PC 는 409 `not_here`). 폴더를 빼면 띄우는 에이전트의 폴더, 방을 빼면 그 에이전트의 방, `-` 면 방에 넣지 않음.
+- 입장권 대신 데몬이 **일회용 표식**(메모리, 10분)을 만들어 새 창에 `ATALK_SPAWN` 으로 넘긴다. 새 세션이 등록(`POST /agents {spawn}`)하면 — opencode 는 처음 일을 시작한 세션이 `POST /agents/:id/spawn {token}` 으로 — 카드에 `spawned_by` 가 붙고 **초대 없이 그 방에 들어간다**.
+  다른 에이전트의 프로세스 아래에서 실행된 세션(부모 PID 체인 `ancestors`)도 그 에이전트가 띄운 것으로 기록한다.
+- 설명서(brief) 파일 대신 **첫 지시**(TEXT 또는 표준 입력)에 데몬이 안내를 붙인다: 누가 띄웠는지, 먼저 방에 인사·자기소개, 결과는 `result` 로 보고 (PR #80).
+- 창 모드: Claude Code·Codex·opencode 모두 새 터미널 창. `--headless`: 창 없이 메시지마다 데몬이 한 턴씩 (Claude Code·Codex, opencode 는 409 `headless_unsupported` — 띄운 뒤 숨기기는 됨). 숨김·보이기는 `atalk headless`, 권한 모드는 설정 `headless_permission_mode`·카드 `headless_mode`.
+- 원격: 다른 PC 데몬에 연결된 에이전트가 띄운 세션도 그 데몬에 연결되어 같은 방에 들어간다 (`POST /remote/spawn`, PR #92).
+- 꺼진 하위 세션 카드 보관: 설정 `spawn_keep`(기본 보관)·`spawn_ttl_hours`(기본 24). 보관하는 동안은 깨우기로 그 세션을 다시 열 수 있다 (PR #93).
+- 뷰어: 에이전트 목록에서 하위 에이전트(Child)를 띄운 에이전트 아래에 접어 보인다("▸ 하위 N", "↳ … 의 하위", 상세의 "상위 에이전트"). 우클릭 메뉴의 복제(`POST /agents/:id/clone`)로 같은 종류·폴더의 방별 세션을 고른 방에 넣는다.
+- 불러오기(2장)는 다르게 됐다: 이 PC 에서 다른 방에 있는 에이전트를 초대하면 원래 방에서 빼 오지 않고 **방별 세션**(`clone_of`)을 새로 띄운다 (PR #157). 다른 PC 에이전트는 수락하면 옮겨 간다 — [INVITE-FLOW.md](INVITE-FLOW.md).
+- 스킬: 따로 `atalk-team` 을 두지 않고 `atalk` 스킬의 "협업할 세션 띄우기 (spawn)" 단락에 넣었다 (창 없이 `codex exec`·`claude -p` 로 직접 돌리지 말고 spawn 을 쓸 것).
+
+**만들지 않은 것** (아래 설계안에만 있음)
+- 깊이·개수 제한: `spawn_depth`, `spawn_max_depth`, `spawn_max_agents`, 409 `spawn_limit`, `atalk config spawn-depth|spawn-max`.
+- 승인 설정 `spawn_confirm`, 카드 `spawn_window`, `spawned_by: "human"`.
+- `POST /spawn/tickets`, 등록의 `join_ticket`, 환경 변수 `ATALK_JOIN`·`ATALK_NAME`·`ATALK_DESCRIPTION`·`ATALK_CAPABILITIES`.
+- `atalk dismiss` / `POST /agents/:id/dismiss` (내보내기·프로세스 종료).
+- spawn 옵션 `--desc`, `--cap`, `--brief-file`, `--window`, `--permission-mode`.
+- 방 ⋯ 메뉴의 "에이전트 띄우기" (PR #156 으로 넣었다가 PR #159 에서 빼고 우클릭 복제로 바꿈).
 
 ## 1. 교훈 → 원칙
 
