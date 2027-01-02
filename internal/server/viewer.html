@@ -439,6 +439,9 @@
   .compose button { border:0; border-radius:10px; padding:8px 14px; background:var(--mine); color:var(--mine-fg); font-weight:700; cursor:pointer; flex:none; }
   .compose button:disabled { opacity:.5; cursor:default; }
   .compose #sendPk { background:transparent; border:1px solid var(--line, #ccc); color:inherit; padding:8px 10px; }
+  .compose #sendPk.on { border-color:#2e7d32; background:rgba(46,125,50,.15); }
+  .pk-sess { display:flex; gap:8px; align-items:center; justify-content:flex-end; padding:0 12px 4px; font-size:12px; color:#2e7d32; }
+  .pk-sess button { border:1px solid var(--line, #ccc); background:transparent; color:inherit; border-radius:6px; padding:1px 8px; font-size:12px; cursor:pointer; }
   .who .tag.pk { background:#2e7d32; }
   .pk-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:4px 0; border-bottom:1px solid var(--line, #eee); font-size:13px; }
   .pk-row .pk-st { font-size:11px; padding:1px 6px; border-radius:6px; background:#2e7d32; color:#fff; }
@@ -515,6 +518,7 @@
       <button type="button" id="sendPk" title="패스키(지문·얼굴·PIN)로 확인하고 보내기 — 머지·운영 반영처럼 되돌리기 어려운 일의 승인" aria-label="패스키로 확인하고 보내기" hidden>🔐</button>
       <button type="submit" id="send">전송</button>
     </form>
+    <div class="pk-sess" id="pkSess" hidden><span title="패스키로 확인한 상태. 키보드·마우스·터치 입력이 있으면 늘어나고, 설정한 시간 동안 없으면 끝납니다">🔐 패스키 확인됨 · <span id="pkSessLeft"></span> 남음</span><button type="button" id="pkSessLock">지금 잠금</button></div>
     <div class="send-err" id="sendErr"></div>
   </section>
 </div>
@@ -624,6 +628,9 @@
           <div id="sPkList"></div>
           <div class="f"><input type="text" id="sPkName" maxlength="40" placeholder="기기 이름 (예: 내 휴대폰)" aria-label="패스키 기기 이름"><button type="button" class="btn2" id="sPkAdd">이 기기로 패스키 등록</button></div>
           <p class="note" id="sPkNote"></p>
+          <div class="f"><span>활성 시간</span><input type="number" id="sPkIdle" min="1" max="60" placeholder="5"> 분
+            <label><input type="checkbox" id="sPkIdleOff"> 매번 확인</label></div>
+          <p class="note">패스키로 한 번 확인하면, 이 화면에서 키보드·마우스·터치 입력이 이어지는 동안에는 다시 묻지 않고 🔐 로 기록합니다. 설정한 시간 동안 입력이 없거나, 탭을 닫거나 새로고침하면 끝나고 다음에 다시 묻습니다. 패스키 추가 승인·삭제와 "항상 허용"은 언제나 새로 확인합니다. 켜져 있는 동안은 이 화면에 입력한 승인이 🔐 로 기록되므로, 자리를 비울 때는 입력창 아래 [지금 잠금]을 누르세요.</p>
           <p class="note">패스키로 승인한 말에는 🔐 표시가 붙고, 에이전트는 <code>atalk verified SEQ</code> 로 데몬 기록을 확인한 뒤에만 머지·운영 반영·권한 변경·삭제를 합니다. 서명 키는 기기 보안칩 안에 있고 지문·얼굴·PIN 을 거쳐야 하므로 에이전트가 흉내 낼 수 없습니다. 첫 패스키는 바로 쓰이고, 그 뒤 패스키는 이미 등록된 패스키로 승인해야 쓰입니다. 패스키는 주소마다 따로입니다 (이 PC 는 http://localhost:포트, 밖에서는 HTTPS 도메인 주소. IP 주소로 연 화면에서는 안 됨). PC 브라우저에서는 휴대폰 QR 로도 승인할 수 있습니다.</p>
         </section>
         <section id="sAutoSec">
@@ -997,7 +1004,7 @@ function echoTag(m, bySeq) {
     : '<span class="tag" title="에이전트가 일하면서 자기 CLI 화면에 쓴 글 (웹·방 메시지에 대한 진행 상황 등). 기록만 하고 다른 에이전트에게는 알리지 않음">진행 안내</span>';
 }
 function senderLabel(m, bySeq) {
-  return m.human ? esc(m.human) + "@" + esc(nameOf(m.from)) + '<span class="tag">사람</span>' + (m.verified ? '<span class="tag pk" title="패스키로 확인한 사람의 승인 (키: ' + esc(m.verified.key) + ")" + '">🔐 패스키</span>' : "") + (m.login ? '<span class="tag" title="SSO 로 로그인한 사람 (' + esc(m.login.issuer) + ")" + '">SSO ' + esc(m.login.id) + "</span>" : "") + (m.echo ? '<span class="tag" title="에이전트 창(CLI)에 직접 입력한 말. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 입력</span>' : "")
+  return m.human ? esc(m.human) + "@" + esc(nameOf(m.from)) + '<span class="tag">사람</span>' + (m.verified ? '<span class="tag pk" title="패스키로 확인한 사람의 승인 (키: ' + esc(m.verified.key) + (m.verified.session ? ", 활성 시간 중" : "") + ")" + '">🔐 패스키</span>' : "") + (m.login ? '<span class="tag" title="SSO 로 로그인한 사람 (' + esc(m.login.issuer) + ")" + '">SSO ' + esc(m.login.id) + "</span>" : "") + (m.echo ? '<span class="tag" title="에이전트 창(CLI)에 직접 입력한 말. 기록만 하고 다른 에이전트에게는 알리지 않음">CLI 입력</span>' : "")
     : esc(nameOf(m.from)) + (m.echo ? echoTag(m, bySeq) : "");
 }
 const isMine = (m) => (viewer === "human" ? !!m.human : m.from === viewer);
@@ -1472,7 +1479,7 @@ $("#msgs").addEventListener("click", (e) => {
     ap.disabled = true;
     const body = ap.dataset.answer !== undefined ? { allow: true, answer: ap.dataset.answer } : { allow: ap.dataset.approve === "1" };
     if (pkUsable() && body.allow) { // 이 주소에 패스키가 있으면 승인은 패스키로 (거부는 그냥)
-      pkAssert({ kind: "answer", agent: ap.dataset.agentId, ...body }).catch((err) => { ap.disabled = false; alert(pkErr(err)); });
+      pkAct({ kind: "answer", agent: ap.dataset.agentId, ...body }).catch((err) => { ap.disabled = false; alert(pkErr(err)); });
       return;
     }
     fetch("/agents/" + encodeURIComponent(ap.dataset.agentId) + "/approval", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
@@ -2006,7 +2013,7 @@ $("#apprs").addEventListener("click", async (e) => {
   const btns = card.querySelectorAll("button");
   btns.forEach((x) => { x.disabled = true; });
   try {
-    if (allow && pkUsable()) await pkAssert({ kind: "approval", room: rid, key: id, allow, always });
+    if (allow && pkUsable()) await pkAct({ kind: "approval", room: rid, key: id, allow, always });
     else await send("POST", "/rooms/" + encodeURIComponent(rid) + "/approvals/" + encodeURIComponent(id) + "/answer", { allow, always });
     card.remove();
   } catch (err) { btns.forEach((x) => { x.disabled = false; }); alert(pkErr(err)); }
@@ -2339,7 +2346,7 @@ $("#compose").onsubmit = async (e) => {
     const sayBody = reply ? { agent: via, to: [reply.from], text: typed ? typed.body : text, reply_to: reply.seq }
       : typed && typed.named ? { agent: via, text }
       : { agent: via, to: currentTargets().filter((t) => t !== "ALL"), text };
-    const res = usePk ? await pkAssert({ kind: "say", room: sentIn, ...sayBody }).catch((err) => { throw new Error(pkErr(err)); })
+    const res = usePk ? await pkAct({ kind: "say", room: sentIn, ...sayBody }).catch((err) => { throw new Error(pkErr(err)); })
       : await fetch("/rooms/" + encodeURIComponent(sentIn) + "/say", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sayBody),
       }).then((r) => r.json());
@@ -2496,6 +2503,7 @@ async function openSettings() {
   $("#sTrash").textContent = "삭제한 방 " + info.trash_count + "개 · " + fmtBytes(info.trash_bytes);
   $("#sTrashEmpty").disabled = !info.trash_count;
   numField(cfg.trash_retention_days, "#sTrashDays", "#sTrashOff");
+  numField(cfg.passkey_idle_min, "#sPkIdle", "#sPkIdleOff");
   // 정보
   $("#sInfo").innerHTML = "<b>ATalk " + esc(info.version) + "</b><br>데몬 PID " + info.pid + " · 포트 " + info.port + "<br>데이터 폴더: " + esc(info.root) + "<br>설정 폴더(위치 파일 root.txt, port.txt): " + esc(info.config_dir) +
     (info.env_root || info.env_port ? "<br>환경 변수: " + esc([info.env_root && "ATALK_ROOT=" + info.env_root, info.env_port && "ATALK_PORT=" + info.env_port].filter(Boolean).join(", ")) : "");
@@ -2503,7 +2511,7 @@ async function openSettings() {
 }
 $("#setBtn").onclick = () => openSettings().catch((e) => alert("설정을 불러오지 못함: " + e.message));
 $("#setClose").onclick = $("#setCancel").onclick = () => dlg.close();
-for (const [el, off] of [["#sGrace", "#sGraceOff"], ["#sTtl", "#sTtlOff"], ["#sSpawnTtl", "#sSpawnTtlOff"], ["#sTrashDays", "#sTrashOff"]]) $(off).onchange = () => { $(el).disabled = $(off).checked; };
+for (const [el, off] of [["#sGrace", "#sGraceOff"], ["#sTtl", "#sTtlOff"], ["#sSpawnTtl", "#sSpawnTtlOff"], ["#sTrashDays", "#sTrashOff"], ["#sPkIdle", "#sPkIdleOff"]]) $(off).onchange = () => { $(el).disabled = $(off).checked; };
 $("#sAuto").onchange = async () => {
   try { await send("PUT", "/admin/autostart", { on: $("#sAuto").checked }); $("#setMsg").textContent = "자동 시작 " + ($("#sAuto").checked ? "켬" : "끔"); }
   catch (e) { $("#sAuto").checked = !$("#sAuto").checked; $("#setMsg").textContent = e.message; }
@@ -2511,7 +2519,7 @@ $("#sAuto").onchange = async () => {
 $("#setForm").onsubmit = async (e) => {
   e.preventDefault();
   const next = { ...cfg, user: $("#sUser").value.trim(), machine_name: $("#sMachine").value.trim() || null,
-    away_grace_min: numVal("#sGrace", "#sGraceOff"), offline_ttl_hours: numVal("#sTtl", "#sTtlOff"), spawn_ttl_hours: numVal("#sSpawnTtl", "#sSpawnTtlOff"), spawn_keep: $("#sSpawnKeep").checked ? null : false, trash_retention_days: numVal("#sTrashDays", "#sTrashOff"),
+    away_grace_min: numVal("#sGrace", "#sGraceOff"), offline_ttl_hours: numVal("#sTtl", "#sTtlOff"), spawn_ttl_hours: numVal("#sSpawnTtl", "#sSpawnTtlOff"), spawn_keep: $("#sSpawnKeep").checked ? null : false, trash_retention_days: numVal("#sTrashDays", "#sTrashOff"), passkey_idle_min: numVal("#sPkIdle", "#sPkIdleOff"),
     default_max_messages: $("#sLimit").value ? Number($("#sLimit").value) : null, page_size: $("#sPage").value ? Number($("#sPage").value) : null,
     auto_resume: $("#sResume").checked ? null : false, echo_prompts: $("#sEcho").checked ? null : false, echo_final_only: $("#sEchoFinal").checked ? true : null, auto_accept_invites: $("#sAccept").checked ? null : false, summarize: $("#sSum").checked ? null : false, ask_judge: $("#sAskJ").checked ? null : false, summary_models: sumModels() };
   for (const k of Object.keys(next)) if (next[k] === null) delete next[k];
@@ -2519,6 +2527,7 @@ $("#setForm").onsubmit = async (e) => {
     await fetch("/config", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) })
       .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error?.message || "저장 실패"); });
     savePrefs();
+    if (next.passkey_idle_min === 0) pkSessEnd(true);
     alias = next.user || "사용자"; PAGE = next.page_size || 100;
     sumOff = next.summarize === false; sumNo.clear();
     dlg.close();
@@ -2801,11 +2810,59 @@ async function loadPk() {
   return pk;
 }
 async function pkAssert(action) {
-  const b = await send("POST", "/passkeys/assert/begin", action), o = b.options;
+  const sess = pkSessKind(action); // 승인하면서 활성 시간을 연다 (설정에서 끄면 데몬이 열지 않음)
+  const b = await send("POST", "/passkeys/assert/begin", sess ? { ...action, session: true } : action), o = b.options;
   const cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout,
     allowCredentials: o.allowCredentials.map((c) => ({ type: c.type, id: unb64u(c.id) })) } });
-  return send("POST", "/passkeys/assert/finish", { challenge_id: b.challenge_id, id: b64u(cred.rawId), client_data: b64u(cred.response.clientDataJSON),
+  const r = await send("POST", "/passkeys/assert/finish", { challenge_id: b.challenge_id, id: b64u(cred.rawId), client_data: b64u(cred.response.clientDataJSON),
     auth_data: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
+  if (r.session) { const now = Date.now(); pkSess = { token: r.session.token, idleMs: r.session.idle_ms, lastInput: now, lastPing: now }; pkSessShow(); }
+  return r;
+}
+// ── 패스키 활성 시간 (server/pksession.go) ──
+// 한 번 확인하면 이 탭에서 사람이 계속 쓰는 동안(키보드·마우스·터치)은 다시 서명받지 않는다. 표는 이 탭의 메모리에만 두고
+// (쿠키·저장소에 두지 않음), 입력이 있을 때 데몬에 알려 늘린다. 설정한 시간 동안 입력이 없으면 데몬과 화면 모두 끝낸다.
+let pkSess = null; // { token, idleMs, lastInput, lastPing }
+const pkSessKind = (a) => ["say", "answer", "approval"].includes(a.kind) && !a.always;
+const pkSessLeft = () => (pkSess ? pkSess.idleMs - (Date.now() - pkSess.lastInput) : 0);
+function pkSessEnd(tell) {
+  if (pkSess && tell) fetch("/passkeys/session/end", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: pkSess.token }), keepalive: true }).catch(() => {});
+  pkSess = null;
+  pkSessShow();
+}
+function pkSessShow() {
+  if (pkSess && pkSessLeft() <= 0) { pkSessEnd(true); return; }
+  $("#pkSess").hidden = !pkSess;
+  $("#sendPk").classList.toggle("on", !!pkSess);
+  if (pkSess) { const s = Math.ceil(pkSessLeft() / 1000); $("#pkSessLeft").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+}
+setInterval(() => { if (pkSess) pkSessShow(); }, 1000);
+function pkSessInput() {
+  if (!pkSess) return;
+  if (pkSessLeft() <= 0) { pkSessEnd(true); return; }
+  const now = Date.now();
+  pkSess.lastInput = now;
+  if (now - pkSess.lastPing < 30000) return; // 데몬에는 30초에 한 번만 알린다
+  pkSess.lastPing = now;
+  const tok = pkSess.token;
+  send("POST", "/passkeys/session/ping", { token: tok }).then((r) => { if (pkSess && pkSess.token === tok && r.idle_ms) pkSess.idleMs = r.idle_ms; })
+    .catch(() => { if (pkSess && pkSess.token === tok) pkSessEnd(false); });
+}
+for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]) window.addEventListener(ev, pkSessInput, { passive: true, capture: true });
+window.addEventListener("pagehide", () => pkSessEnd(true));
+$("#pkSessLock").onclick = () => pkSessEnd(true);
+// 패스키로 승인할 일: 활성 시간 중이면 표로, 아니면(끝났거나 늘 새로 확인할 일) 서명으로
+async function pkAct(action) {
+  if (pkSess && pkSessKind(action)) {
+    if (pkSessLeft() > 0) {
+      const tok = pkSess.token;
+      const res = await fetch("/passkeys/session/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: tok, action }) }).then((r) => r.json());
+      if (res.ok) { if (pkSess && pkSess.token === tok) pkSess.lastInput = Date.now(); return res; }
+      if (res.error?.code !== "passkey_session_expired") throw new Error(res.error?.message || "실패");
+      if (pkSess && pkSess.token === tok) pkSessEnd(false);
+    } else pkSessEnd(true);
+  }
+  return pkAssert(action);
 }
 async function pkRegister(name) {
   const b = await send("POST", "/passkeys/register/begin", { name }), o = b.options;

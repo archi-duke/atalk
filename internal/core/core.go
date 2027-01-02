@@ -3222,6 +3222,9 @@ func (c *Atalk) SetConfig(in Config) (cfg Config, err error) {
 		if in.TrashRetentionDays != nil && (*in.TrashRetentionDays < 0 || *in.TrashRetentionDays > 3650) {
 			return bad("invalid_trash", "trash_retention_days 는 0(비우지 않음) ~ 3650 일")
 		}
+		if in.PasskeyIdleMin != nil && (*in.PasskeyIdleMin < 0 || *in.PasskeyIdleMin > 60) {
+			return bad("invalid_passkey_idle", "passkey_idle_min 은 0(매번 확인) ~ 60 분")
+		}
 		switch in.HeadlessPermissionMode {
 		case "", "default", "acceptEdits", "bypassPermissions", "plan":
 		default:

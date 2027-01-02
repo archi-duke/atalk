@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"atalk/internal/core"
 )
@@ -255,5 +256,127 @@ func TestPasskeyApproval(t *testing.T) {
 	list, _ := p.call("GET", "/passkeys", nil)
 	if list["here"].(float64) != 1 || !strings.Contains(fmt.Sprint(list["keys"]), "휴대폰") {
 		t.Fatal(list)
+	}
+}
+
+func TestPasskeySession(t *testing.T) {
+	srv, err := New(Options{Root: t.TempDir(), Addr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := srv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	host := fmt.Sprintf("localhost:%d", port)
+	p := pkTest{t: t, base: fmt.Sprintf("http://127.0.0.1:%d", port), host: host, origin: "http://" + host}
+	name := "마스터"
+	ra, err := srv.Core.Register(core.RegisterInput{Kind: "claude-code", SessionID: "s1", Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := ra.Agent.ID
+	if _, err := srv.Core.CreateRoom(me, "r", "방", 0); err != nil {
+		t.Fatal(err)
+	}
+	phone := newFakeAuth(t, "localhost")
+	k := p.register(phone, "휴대폰")
+	say := func(text string) map[string]any {
+		return map[string]any{"kind": "say", "room": "r", "agent": me, "to": []string{me}, "text": text}
+	}
+	lastMsg := func() core.Message {
+		msgs, _ := srv.Core.ReadMessages("r", 0, 100)
+		return msgs[len(msgs)-1]
+	}
+
+	// session 을 달라고 하지 않으면 표가 없다 (지금처럼)
+	if b, _ := p.assert(phone, say("그냥"), ""); b["session"] != nil {
+		t.Fatal(b)
+	}
+	// 서명하면서 활성 시간을 연다 (기본 5분)
+	a := say("첫 승인")
+	a["session"] = true
+	b, st := p.assert(phone, a, "")
+	if st != 200 || b["session"] == nil {
+		t.Fatal(st, b)
+	}
+	sess := b["session"].(map[string]any)
+	tok := sess["token"].(string)
+	if sess["idle_ms"].(float64) != float64(5*time.Minute/time.Millisecond) {
+		t.Fatal(sess)
+	}
+	// 표로 서명 없이: verified(session) 가 붙는다
+	if b, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say("서명 없이")}); st != 200 {
+		t.Fatal(b)
+	}
+	if m := lastMsg(); m.Body != "서명 없이" || m.Verified == nil || !m.Verified.Session || m.Verified.Key != "휴대폰" {
+		t.Fatalf("%+v", m)
+	}
+	if b, st := p.call("POST", "/passkeys/session/ping", map[string]any{"token": tok}); st != 200 {
+		t.Fatal(b)
+	}
+	// 표가 없거나 틀리면 안 됨 (에이전트가 API 를 직접 불러도)
+	for _, bad := range []string{"", "가짜"} {
+		if b, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": bad, "action": say("가짜")}); st != 401 {
+			t.Fatal(bad, b)
+		}
+	}
+	// 다른 주소(출처)에서는 같은 표를 못 쓴다
+	other := pkTest{t: t, base: p.base, host: fmt.Sprintf("127.0.0.1:%d", port)}
+	if b, st := other.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say("다른 주소")}); st == 200 {
+		t.Fatal("다른 주소에서 표가 쓰임", b)
+	}
+	// 패스키 키 관리와 "항상 허용"은 표로 안 됨
+	if b, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": map[string]any{"kind": "delete_key", "key": k["id"]}}); st != 403 {
+		t.Fatal(b)
+	}
+	if b, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": map[string]any{"kind": "approval", "room": "r", "key": "x", "allow": true, "always": true}}); st != 403 {
+		t.Fatal(b)
+	}
+	// 입력이 설정한 시간만큼 없으면 끝
+	srv.pk.mu.Lock()
+	srv.pk.sess[tok].last = time.Now().Add(-6 * time.Minute)
+	srv.pk.mu.Unlock()
+	if b, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say("늦음")}); st != 401 || b["error"].(map[string]any)["code"] != "passkey_session_expired" {
+		t.Fatal(st, b)
+	}
+	// 지금 잠금
+	b, _ = p.assert(phone, a, "")
+	tok = b["session"].(map[string]any)["token"].(string)
+	p.call("POST", "/passkeys/session/end", map[string]any{"token": tok})
+	if _, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say("잠금 뒤")}); st != 401 {
+		t.Fatal("잠근 뒤에도 쓰임")
+	}
+	// 설정을 0(매번 확인)으로 하면 열지도 쓰지도 않는다
+	b, _ = p.assert(phone, a, "")
+	tok = b["session"].(map[string]any)["token"].(string)
+	zero := 0
+	if _, err := srv.Core.SetConfig(core.Config{PasskeyIdleMin: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say("꺼짐")}); st != 401 {
+		t.Fatal("꺼진 뒤에도 쓰임")
+	}
+	if b, _ := p.assert(phone, a, ""); b["session"] != nil {
+		t.Fatal(b)
+	}
+	big := 61
+	if _, err := srv.Core.SetConfig(core.Config{PasskeyIdleMin: &big}); err == nil {
+		t.Fatal("61분이 받아들여짐")
+	}
+	// 패스키를 지우면 그 키로 연 표도 끝
+	ten := 10
+	srv.Core.SetConfig(core.Config{PasskeyIdleMin: &ten})
+	b, _ = p.assert(phone, a, "")
+	tok = b["session"].(map[string]any)["token"].(string)
+	if b["session"].(map[string]any)["idle_ms"].(float64) != float64(10*time.Minute/time.Millisecond) {
+		t.Fatal(b)
+	}
+	if b, st := p.assert(phone, map[string]any{"kind": "delete_key", "key": k["id"]}, ""); st != 200 {
+		t.Fatal(b)
+	}
+	if _, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say("키 지운 뒤")}); st != 401 {
+		t.Fatal("지운 키의 표가 쓰임")
 	}
 }

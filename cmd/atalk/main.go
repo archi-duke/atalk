@@ -1076,7 +1076,11 @@ func main() {
 			out(map[string]any{"verified": false, "from": m.From}, fmt.Sprintf("#%d 는 패스키로 승인됐지만 내 사용자가 아닌 %s 의 사람이 쓴 것", seq, c.Names()[m.From]))
 			os.Exit(1)
 		}
-		out(map[string]any{"verified": true, "message": m}, fmt.Sprintf("#%d ✅ 패스키 확인: %s@%s (키 %q, %s)\n%s", seq, m.Human, c.Names()[m.From], m.Verified.Key, m.Verified.At, m.Body))
+		how := ""
+		if m.Verified.Session {
+			how = ", 활성 시간 중"
+		}
+		out(map[string]any{"verified": true, "message": m}, fmt.Sprintf("#%d ✅ 패스키 확인: %s@%s (키 %q, %s%s)\n%s", seq, m.Human, c.Names()[m.From], m.Verified.Key, m.Verified.At, how, m.Body))
 
 	default:
 		fmt.Fprintf(os.Stderr, "알 수 없는 명령: %s\n\n", cmd)
