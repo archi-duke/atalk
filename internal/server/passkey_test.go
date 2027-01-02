@@ -380,3 +380,88 @@ func TestPasskeySession(t *testing.T) {
 		t.Fatal("지운 키의 표가 쓰임")
 	}
 }
+
+// PC 브라우저에서 연 활성 시간은 이 PC 의 키보드·마우스 입력(운영체제의 마지막 입력 시각)도 활동으로 센다
+func TestPasskeySessionPCInput(t *testing.T) {
+	idle := 10 * time.Second // 이 PC 에 마지막 입력이 있은 뒤 지난 시간
+	osOK := true
+	old := osIdleFn
+	osIdleFn = func() (time.Duration, bool) { return idle, osOK }
+	defer func() { osIdleFn = old }()
+
+	srv, err := New(Options{Root: t.TempDir(), Addr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := srv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	host := fmt.Sprintf("localhost:%d", port)
+	p := pkTest{t: t, base: fmt.Sprintf("http://127.0.0.1:%d", port), host: host, origin: "http://" + host}
+	name := "마스터"
+	ra, err := srv.Core.Register(core.RegisterInput{Kind: "claude-code", SessionID: "s1", Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := ra.Agent.ID
+	if _, err := srv.Core.CreateRoom(me, "r", "방", 0); err != nil {
+		t.Fatal(err)
+	}
+	phone := newFakeAuth(t, "localhost")
+	p.register(phone, "휴대폰")
+	say := func(text string) map[string]any {
+		return map[string]any{"kind": "say", "room": "r", "agent": me, "to": []string{me}, "text": text}
+	}
+	open := func(pc bool) string {
+		a := say("열기")
+		a["session"], a["pc_input"] = true, pc
+		b, st := p.assert(phone, a, "")
+		if st != 200 || b["session"].(map[string]any)["pc_input"] != pc {
+			t.Fatal(st, b)
+		}
+		return b["session"].(map[string]any)["token"].(string)
+	}
+	age := func(tok string, d time.Duration) {
+		srv.pk.mu.Lock()
+		srv.pk.sess[tok].last = time.Now().Add(-d)
+		srv.pk.mu.Unlock()
+	}
+	act := func(tok, text string) int {
+		_, st := p.call("POST", "/passkeys/session/act", map[string]any{"token": tok, "action": say(text)})
+		return st
+	}
+
+	pc, tab := open(true), open(false)
+	// 화면에는 6분 동안 입력이 없었지만 이 PC 에는 10초 전에 입력이 있었다 → PC 화면은 살아 있고, 휴대폰 화면은 끝
+	age(pc, 6*time.Minute)
+	age(tab, 6*time.Minute)
+	if st := act(pc, "터미널에서 일하는 중"); st != 200 {
+		t.Fatal("PC 입력으로 살아 있어야 함", st)
+	}
+	if st := act(tab, "휴대폰"); st != 401 {
+		t.Fatal("휴대폰 화면은 PC 입력으로 늘지 않음", st)
+	}
+	// 남은 시간만 묻기(input=false)는 늘리지 않는다: PC 도 6분 동안 입력이 없으면 끝
+	age(pc, 6*time.Minute)
+	idle = 6 * time.Minute
+	b, st := p.call("POST", "/passkeys/session/ping", map[string]any{"token": pc, "input": false})
+	if st != 401 {
+		t.Fatal("PC 도 입력이 없으면 끝", st, b)
+	}
+	// PC 입력이 있으면 남은 시간은 그 입력부터
+	idle = time.Minute
+	pc = open(true)
+	age(pc, 6*time.Minute)
+	b, st = p.call("POST", "/passkeys/session/ping", map[string]any{"token": pc, "input": false})
+	if left := b["left_ms"].(float64); st != 200 || left > float64(4*time.Minute/time.Millisecond)+1000 || left < float64(4*time.Minute/time.Millisecond)-1000 {
+		t.Fatal(st, b)
+	}
+	// 이 운영체제에서 입력 시각을 모르면 화면의 입력으로만
+	osOK = false
+	b, _ = p.assert(phone, map[string]any{"kind": "say", "room": "r", "agent": me, "text": "x", "session": true, "pc_input": true}, "")
+	if b["session"].(map[string]any)["pc_input"] != false {
+		t.Fatal(b)
+	}
+}

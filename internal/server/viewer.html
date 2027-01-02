@@ -630,7 +630,7 @@
           <p class="note" id="sPkNote"></p>
           <div class="f"><span>활성 시간</span><input type="number" id="sPkIdle" min="1" max="60" placeholder="5"> 분
             <label><input type="checkbox" id="sPkIdleOff"> 매번 확인</label></div>
-          <p class="note">패스키로 한 번 확인하면, 이 화면에서 키보드·마우스·터치 입력이 이어지는 동안에는 다시 묻지 않고 🔐 로 기록합니다. 설정한 시간 동안 입력이 없거나, 탭을 닫거나 새로고침하면 끝나고 다음에 다시 묻습니다. 패스키 추가 승인·삭제와 "항상 허용"은 언제나 새로 확인합니다. 켜져 있는 동안은 이 화면에 입력한 승인이 🔐 로 기록되므로, 자리를 비울 때는 입력창 아래 [지금 잠금]을 누르세요.</p>
+          <p class="note">패스키로 한 번 확인하면, 키보드·마우스·터치 입력이 이어지는 동안에는 다시 묻지 않고 🔐 로 기록합니다. PC 브라우저에서는 데몬이 도는 PC 의 입력(터미널 등 다른 창 포함)도 세고, 휴대폰에서는 그 화면의 입력만 셉니다. 설정한 시간 동안 입력이 없거나, 탭을 닫거나 새로고침하면 끝나고 다음에 다시 묻습니다. 패스키 추가 승인·삭제와 "항상 허용"은 언제나 새로 확인합니다. 켜져 있는 동안은 이 화면에 입력한 승인이 🔐 로 기록되므로, 자리를 비울 때는 입력창 아래 [지금 잠금]을 누르세요.</p>
           <p class="note">패스키로 승인한 말에는 🔐 표시가 붙고, 에이전트는 <code>atalk verified SEQ</code> 로 데몬 기록을 확인한 뒤에만 머지·운영 반영·권한 변경·삭제를 합니다. 서명 키는 기기 보안칩 안에 있고 지문·얼굴·PIN 을 거쳐야 하므로 에이전트가 흉내 낼 수 없습니다. 첫 패스키는 바로 쓰이고, 그 뒤 패스키는 이미 등록된 패스키로 승인해야 쓰입니다. 패스키는 주소마다 따로입니다 (이 PC 는 http://localhost:포트, 밖에서는 HTTPS 도메인 주소. IP 주소로 연 화면에서는 안 됨). PC 브라우저에서는 휴대폰 QR 로도 승인할 수 있습니다.</p>
         </section>
         <section id="sAutoSec">
@@ -2811,18 +2811,21 @@ async function loadPk() {
 }
 async function pkAssert(action) {
   const sess = pkSessKind(action); // 승인하면서 활성 시간을 연다 (설정에서 끄면 데몬이 열지 않음)
-  const b = await send("POST", "/passkeys/assert/begin", sess ? { ...action, session: true } : action), o = b.options;
+  const b = await send("POST", "/passkeys/assert/begin", sess ? { ...action, session: true, pc_input: pkOnPC() } : action), o = b.options;
   const cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(o.challenge), rpId: o.rpId, userVerification: o.userVerification, timeout: o.timeout,
     allowCredentials: o.allowCredentials.map((c) => ({ type: c.type, id: unb64u(c.id) })) } });
   const r = await send("POST", "/passkeys/assert/finish", { challenge_id: b.challenge_id, id: b64u(cred.rawId), client_data: b64u(cred.response.clientDataJSON),
     auth_data: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) });
-  if (r.session) { const now = Date.now(); pkSess = { token: r.session.token, idleMs: r.session.idle_ms, lastInput: now, lastPing: now }; pkSessShow(); }
+  if (r.session) { const now = Date.now(); pkSess = { token: r.session.token, idleMs: r.session.idle_ms, lastInput: now, lastPing: now, pc: !!r.session.pc_input }; pkSessShow(); }
   return r;
 }
 // ── 패스키 활성 시간 (server/pksession.go) ──
 // 한 번 확인하면 이 탭에서 사람이 계속 쓰는 동안(키보드·마우스·터치)은 다시 서명받지 않는다. 표는 이 탭의 메모리에만 두고
 // (쿠키·저장소에 두지 않음), 입력이 있을 때 데몬에 알려 늘린다. 설정한 시간 동안 입력이 없으면 데몬과 화면 모두 끝낸다.
-let pkSess = null; // { token, idleMs, lastInput, lastPing }
+// PC 브라우저(휴대폰·태블릿이 아닌 화면)면 데몬 PC 의 키보드·마우스 입력도 활동으로 센다 (터미널 등 다른 창에서 일하는 동안에도 유지).
+// 이 값은 이미 패스키로 연 활성 시간을 얼마나 유지할지만 정한다 — 표 없이 🔐 를 붙일 수는 없다.
+let pkSess = null; // { token, idleMs, lastInput, lastPing, pc }
+const pkOnPC = () => !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) && navigator.userAgentData?.mobile !== true && matchMedia("(pointer: fine)").matches;
 const pkSessKind = (a) => ["say", "answer", "approval"].includes(a.kind) && !a.always;
 const pkSessLeft = () => (pkSess ? pkSess.idleMs - (Date.now() - pkSess.lastInput) : 0);
 function pkSessEnd(tell) {
@@ -2831,15 +2834,24 @@ function pkSessEnd(tell) {
   pkSessShow();
 }
 function pkSessShow() {
-  if (pkSess && pkSessLeft() <= 0) { pkSessEnd(true); return; }
+  if (pkSess && !pkSess.pc && pkSessLeft() <= 0) { pkSessEnd(true); return; } // PC 입력으로 세는 화면은 데몬에 물어 정한다 (pkSessPoll)
   $("#pkSess").hidden = !pkSess;
   $("#sendPk").classList.toggle("on", !!pkSess);
-  if (pkSess) { const s = Math.ceil(pkSessLeft() / 1000); $("#pkSessLeft").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+  if (pkSess) { const s = Math.max(0, Math.ceil(pkSessLeft() / 1000)); $("#pkSessLeft").textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
 }
 setInterval(() => { if (pkSess) pkSessShow(); }, 1000);
+// PC 입력으로 세는 화면: 15초마다 데몬에 남은 시간을 묻는다 (늘리지 않음). 끝났으면 데몬이 거절한다
+function pkSessPoll() {
+  if (!pkSess || !pkSess.pc) return;
+  const tok = pkSess.token;
+  send("POST", "/passkeys/session/ping", { token: tok, input: false })
+    .then((r) => { if (pkSess && pkSess.token === tok && r.left_ms != null) { pkSess.idleMs = r.idle_ms; pkSess.lastInput = Date.now() - (r.idle_ms - r.left_ms); pkSessShow(); } })
+    .catch(() => { if (pkSess && pkSess.token === tok) pkSessEnd(false); });
+}
+setInterval(pkSessPoll, 15000);
 function pkSessInput() {
   if (!pkSess) return;
-  if (pkSessLeft() <= 0) { pkSessEnd(true); return; }
+  if (!pkSess.pc && pkSessLeft() <= 0) { pkSessEnd(true); return; }
   const now = Date.now();
   pkSess.lastInput = now;
   if (now - pkSess.lastPing < 30000) return; // 데몬에는 30초에 한 번만 알린다
@@ -2854,7 +2866,7 @@ $("#pkSessLock").onclick = () => pkSessEnd(true);
 // 패스키로 승인할 일: 활성 시간 중이면 표로, 아니면(끝났거나 늘 새로 확인할 일) 서명으로
 async function pkAct(action) {
   if (pkSess && pkSessKind(action)) {
-    if (pkSessLeft() > 0) {
+    if (pkSess.pc || pkSessLeft() > 0) { // PC 입력으로 세는 화면은 데몬이 정한다
       const tok = pkSess.token;
       const res = await fetch("/passkeys/session/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: tok, action }) }).then((r) => r.json());
       if (res.ok) { if (pkSess && pkSess.token === tok) pkSess.lastInput = Date.now(); return res; }

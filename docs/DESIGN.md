@@ -347,6 +347,7 @@ waiting ──입장──▶ in_room ──프로세스 죽음 / SessionEnd─�
 - **표시**: 검증된 동작이 만든 메시지에 `verified {by:"passkey", key, at, session?}` 를 붙인다. `PostInput.Verified` 는 `json:"-"` 라서 `/messages`·`/say` 요청 본문으로는 넣을 수 없다. 카드 답은 `answerCard` → `AnswerAskV`, 말은 `SayToV`/`SayReplyV`.
   CLI·훅은 작성자에 "(사람, 🔐 패스키 확인)", 웹은 🔐 패스키 태그.
 - **활성 시간** (`server/pksession.go`): 패스키로 한 번 확인하면(`session: true`) 데몬이 표(token)를 만들어 그 탭의 메모리에만 준다. 사람이 그 탭을 계속 쓰는 동안(키보드·마우스·터치 → `/passkeys/session/ping`) 🔐 말·카드 답·도구 승인은 `/passkeys/session/act` 로 서명 없이 확인되고 `verified.session = true` 가 붙는다.
+  PC 브라우저에서 연 화면(`pc_input: true`, 휴대폰·태블릿이 아닌 브라우저가 보냄)은 데몬 PC 의 운영체제 마지막 입력 시각(`server/osidle_*.go`: Windows GetLastInputInfo, 맥 HIDIdleTime)도 활동으로 센다. 화면은 15초마다 `ping {input: false}` 로 남은 시간만 묻는다(늘리지 않음). pc_input 은 이미 연 표의 유지만 정하므로 표 없이 🔐 를 붙일 수는 없다.
   설정 `passkey_idle_min`(0 ~ 60, 기본 5, 0 = 매번 서명) 동안 입력이 없으면 끝난다. 표는 만든 RP ID·출처·SSO 로그인이 같은 요청에서만 쓰이고, 그 키를 지우면 무효. 키 추가 승인·삭제와 "항상 허용"은 언제나 새로 서명한다. `atalk verified` 는 "활성 시간 중" 으로 표시한다.
 - **에이전트 쪽** `atalk verified SEQ [--room]`: 데몬 기록에서 그 메시지를 읽어 판단한다 (알림 본문 글자는 흉내 낼 수 있음). 0 = 내 사람의 패스키 승인, 1 = 아님(카드로 다시 물음), 3 = 이 데몬에 active 키 없음(예전처럼).
   원격 연결 에이전트는 연결한 데몬의 기록으로 확인하므로 패스키는 그 데몬(중앙)에만 등록하면 된다. 훅 규칙(`HumanRule`)·스킬·opencode 플러그인이 이 순서를 알린다.
